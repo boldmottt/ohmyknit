@@ -181,3 +181,61 @@ export const MTM_PATTERN: PatternInput = {
     },
   ],
 };
+
+/**
+ * 테스트용 도안: 어깨부터 아래로 뜨는 조끼 (뒤판은 어깨에서 코잡기, 앞판은 뒤판 어깨에서 양쪽 어깨 코를 주워
+ * 앞목을 늘리다가 목 가운데를 감아코로 이어요). 진동은 늘림, 소매 없음. 옆선은 단추 띠로 여미는 대신 꿰맨 것으로 봐요.
+ * 22코·30단 게이지, 가슴 약 69cm.
+ */
+const TD_RIB = { name: '밑단 고무단', technique: 'ribbing' as const, rows: 8, instruction: '1코 고무뜨기', events: [{ kind: 'bindoff' as const, atRow: 'end' as const, text: '코막음' }] };
+export const TOPDOWN_VEST: PatternInput = {
+  title: '탑다운 조끼',
+  designer: '테스트',
+  gauge: { st: 22, row: 30, needleMm: 4, technique: 'stockinette' },
+  palette: [{ name: '연두', hex: '#C9D78F' }],
+  sizes: [{ label: 'M', finished: { 가슴둘레: 69, 총장: 38 } }],
+  pieces: [
+    {
+      id: 'back',
+      name: '뒤판',
+      construction: 'flat',
+      direction: 'top_down',
+      castOn: 60,
+      sections: [
+        { name: '뒤판 위쪽', technique: 'stockinette', rows: 20, instruction: '겉뜨기' },
+        { name: '진동 늘림', technique: 'stockinette', rows: 17, instruction: '겉뜨기', shaping: [{ kind: 'inc', everyRows: 2, times: 8, stitchesPerEvent: 2, position: '양 끝' }] },
+        { name: '몸통', technique: 'stockinette', rows: 60, instruction: '겉뜨기' },
+        TD_RIB,
+      ],
+    },
+    {
+      id: 'front',
+      name: '앞판',
+      construction: 'flat',
+      direction: 'top_down',
+      castOn: 24,
+      sections: [
+        { name: '어깨 (양쪽 따로)', technique: 'stockinette', rows: 12, instruction: '뒤판 어깨에서 양쪽 12코씩 줍기' },
+        {
+          name: '앞목 늘림',
+          technique: 'stockinette',
+          rows: 13,
+          instruction: '목 쪽에서 늘림',
+          shaping: [{ kind: 'inc', everyRows: 2, times: 6, stitchesPerEvent: 2, position: '목 쪽' }],
+          events: [{ kind: 'pickup', atRow: 'end', stitches: 24, text: '목 가운데 감아코로 양쪽 어깨 잇기' }],
+        },
+        { name: '앞판 위쪽', technique: 'stockinette', rows: 8, instruction: '겉뜨기' },
+        { name: '진동 늘림', technique: 'stockinette', rows: 17, instruction: '겉뜨기', shaping: [{ kind: 'inc', everyRows: 2, times: 8, stitchesPerEvent: 2, position: '양 끝' }] },
+        { name: '몸통', technique: 'stockinette', rows: 60, instruction: '겉뜨기' },
+        TD_RIB,
+      ],
+    },
+    {
+      id: 'neckband',
+      name: '목둘레단',
+      construction: 'round',
+      castOn: 90,
+      sections: [{ name: '목 고무단', technique: 'ribbing', rows: 6, instruction: '1코 고무뜨기' }],
+    },
+  ],
+};

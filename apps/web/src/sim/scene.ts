@@ -328,7 +328,7 @@ export function buildModel(pieces: ArtPiece[], palette: Palette, tex: TexCache, 
     if (sheet.rows === 0) continue;
     const active = opts.activeId === p.piece.id;
     // 어깨까지 뜨는 앞판·뒤판은 목 파임 구멍 자리가 목선에 모여 있음 (drape) → 텍스처도 그 자리를 비워 둠
-    const neckRow = p.piece.direction !== 'top_down' ? D.layout.necks?.get(p) : undefined;
+    const neckRow = D.layout.necks?.get(p);
     const mats = knitMaterials(pieceMaps(p.piece, palette, neckRow), yarn.hex, tex, active, bin);
     // 아래쪽 끝(밑단·소맷부리·챙)과, 요크가 없으면 위쪽 끝도 그대로 드러난 가장자리
     const role = roles.get(p);

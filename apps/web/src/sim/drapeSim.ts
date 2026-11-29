@@ -389,7 +389,13 @@ export function planCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): ClothP
     if (shoulder) {
       // 어깨선: 앞판·뒤판 맨 윗단은 어깨 위에서 같은 선에 놓여서(drape의 overShoulders) 겹치는 곳끼리 꿰맴.
       // 목둘레(앞목·뒷목)는 서로 떨어져 있어 꿰매지 않음 → 목 구멍
-      seams.push(...stitchEdges({ off: offsets[fi]!, ...ringEdge(f, topRing(f)) }, { off: offsets[bi]!, ...ringEdge(b, topRing(b)) }, 1.6));
+      // 목 파임 구멍 자리(목선에 모아 둔 입자)는 빼고: 같이 꿰매면 앞목 모서리가 뒷목 쪽으로 당겨져 매듭처럼 꼬였음
+      const cloth = (p: ClothPanel) => {
+        const e = ringEdge(p, topRing(p));
+        const keep = e.idx.map((_, i) => i).filter((i) => !p.hole?.[e.idx[i]!]);
+        return { pts: keep.map((i) => e.pts[i]!), idx: keep.map((i) => e.idx[i]!) };
+      };
+      seams.push(...stitchEdges({ off: offsets[fi]!, ...cloth(f) }, { off: offsets[bi]!, ...cloth(b) }, 1.6));
       // 소매 달기: 진동 가장자리(겨드랑이 → 어깨 끝)를 소매 윗단 고리의 앞쪽 반(뒤판은 뒤쪽 반)에 차례대로 꿰맴
       // (왼쪽: 앞판 0열·뒤판 마지막 열, 오른쪽: 반대). 출발 모양에서 진동 가장자리가 고리를 따라 놓여 있음(drape).
       // 팔이 몸 옆에 내려와 겨드랑이 아래 옆선과 겹치는데, 소매가 진동을 잡지 않으면 팔 관에 밀린 옆선을 따라 옷이 타고 올라갔음
@@ -643,7 +649,7 @@ export function clothDraped(pieces: ArtPiece[], kind: BodyKind = 'female'): Drap
 }
 
 /** 계산 방식이 바뀌면 올려서 예전에 저장한 모양을 쓰지 않게 */
-const CLOTH_VERSION = 21;
+const CLOTH_VERSION = 24;
 
 /** 늘어뜨린 모양을 계산해 둠 (이미 했거나 하는 중이면 그대로). 한 번 계산한 모양은 기기에 저장 */
 export function ensureCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): Promise<boolean> {

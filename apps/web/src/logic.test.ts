@@ -152,7 +152,7 @@ describe('뜬 만큼 보이는 옷 (조립 그림 재료)', () => {
 });
 
 import { ARM_ANGLE, layoutOf, simRoles, tubeOf } from './sim/shape';
-import { FLAT_PATTERN } from './sim/testPatterns';
+import { FLAT_PATTERN, TOPDOWN_VEST } from './sim/testPatterns';
 
 describe('패턴판 → 3D 조립 모양', () => {
   const ap = (piece: (typeof converted.pieces)[number], completedRows = 0) => ({ piece, completedRows, gauge: { st: 25, row: 33 } });
@@ -264,6 +264,26 @@ describe('패턴판 → 3D 조립 모양', () => {
     const La = layoutOf(al);
     const body = al.find((p) => La.roles.get(p) === 'body')!;
     expect(La.topY).toBeCloseTo(La.tubes.get(body)!.length, 6);
+  });
+
+  it('어깨부터 뜨는 조끼: 겨드랑이는 진동 늘림이 끝나는 높이, 목 파임은 양쪽 어깨를 잇는 곳 (긴 진동 늘림을 목으로 보지 않음)', () => {
+    const g = { st: 22, row: 30 };
+    const conv = convertPattern(parsePattern(TOPDOWN_VEST), { size: 'M', myGauge: g });
+    const pieces = conv.pieces.map((piece) => ({ piece, completedRows: 0, gauge: g }));
+    const L = layoutOf(pieces);
+    expect(pieces.map((p) => L.roles.get(p))).toEqual(['back', 'front', 'extra']);
+    const front = pieces[1]!;
+    const t = L.tubes.get(front)!;
+    // 앞판 118단: 위에서 50단째(어깨·앞목 25 + 위쪽 8 + 진동 늘림 17)에서 진동 늘림이 끝남 → 겨드랑이는 아래에서 68단쯤
+    const rowH = t.length / front.piece.rows.length;
+    expect(front.piece.rows.length).toBe(118);
+    expect(Math.abs(L.topY - 68 * rowH)).toBeLessThan(4 * rowH);
+    expect(L.drop).toBe(false);
+    // 목 파임: 양쪽 어깨를 감아코로 잇는 25단째 (뒤판은 목 파임 없음)
+    const k = L.necks?.get(front);
+    expect(k).toBeDefined();
+    expect(Math.abs(k! - 25)).toBeLessThanOrEqual(3);
+    expect(L.necks?.has(pieces[0]!)).toBe(false);
   });
 
   it('비니는 머리에 씌운 모양: 챙은 이마, 정수리로 갈수록 좁아짐', () => {

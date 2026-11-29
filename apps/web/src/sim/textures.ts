@@ -44,12 +44,14 @@ function writeRow(rowData: Uint8Array<ArrayBuffer>, index: number, stitches: num
 
 /**
  * 조각의 실 색·단마다 콧수 텍스처.
- * neckRow: 어깨까지 뜨는 앞판·뒤판의 목 파임이 시작하는 단 경계 (아래에서 뜸). 그 뒤의 단은 목 파임 전 콧수만큼
+ * neckRow: 어깨까지 뜨는 앞판·뒤판의 목 파임이 시작하는 단 경계. 목 쪽 단(아래에서 뜨면 그 뒤, 어깨부터 뜨면 그 앞)은 목 파임 전 콧수만큼
  * 칸을 두고 가운데(목에서 막은·줄인 코 자리)를 비움 — 3D에서는 그 자리가 목선에 모여 있어서, 어깨 쪽 코가 원래 너비로 보임
  */
 export function pieceMaps(piece: ConvertedPiece, palette: Palette, neckRow?: number): KnitMaps {
+  const down = piece.direction === 'top_down';
   const key = JSON.stringify([
     neckRow ?? -1,
+    down,
     piece.id,
     piece.rows.length,
     piece.castOn.value,
@@ -72,7 +74,9 @@ export function pieceMaps(piece: ConvertedPiece, palette: Palette, neckRow?: num
   piece.rows.forEach((row, i) => {
     const live = Math.max(1, row.stitchesWorked);
     // 목 파임 뒤의 단: 왼쪽 어깨 코 | 구멍 | 오른쪽 어깨 코
-    const gap = neckRow !== undefined && i > neckRow - 1 && w0 > live ? w0 - live : 0;
+    // 아래에서 뜨면 목 파임 경계 뒤의 단, 어깨부터 뜨면 그 앞의 단 (양쪽 어깨 + 목 가운데 감아코 전)
+    const past = neckRow !== undefined && (down ? i < neckRow : i > neckRow - 1);
+    const gap = past && w0 > live ? w0 - live : 0;
     const left = Math.ceil(live / 2);
     const n = live + gap;
     const w = width / n;

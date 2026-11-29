@@ -4,7 +4,7 @@ import { parsePattern, SAMPLE_BEANIE, SAMPLE_PATTERN } from '@knitcloset/pattern
 import { simulate, type ClothPanel } from './cloth';
 import { gridSheet, planCloth, RIB_REST, shapeKey } from './drapeSim';
 import { layoutOf } from './shape';
-import { FLAT_PATTERN, MTM_PATTERN } from './testPatterns';
+import { FLAT_PATTERN, MTM_PATTERN, TOPDOWN_VEST } from './testPatterns';
 
 const ringY = (pos: Float32Array, p: ClothPanel, i: number) => {
   let s = 0;
@@ -141,6 +141,51 @@ describe('천 시뮬레이션', () => {
     const mid = col(f.cols >> 1);
     const side = Math.max(...Array.from({ length: f.cols }, (_, j) => (f.hole![topRow * f.cols + j] ? -Infinity : out.pos[front]![(topRow * f.cols + j) * 3 + 1]!)));
     expect(side - mid).toBeGreaterThan(4);
+  }, 30000);
+
+  it.each(['female', 'male'] as const)('어깨부터 뜨는 조끼 (%s): 어깨에 걸려 제자리, 앞목은 파이고, 목 파임 자리는 어깨선에 꿰매지 않음', (kind) => {
+    const g = { st: 22, row: 30 };
+    const conv = convertPattern(parsePattern(TOPDOWN_VEST), { size: 'M', myGauge: g });
+    const pieces = conv.pieces.map((piece) => ({ piece, completedRows: 0, gauge: g }));
+    const plan = planCloth(pieces, kind)!;
+    const fi = plan.input.panels.findIndex((p) => p.id === 'front');
+    const bi = plan.input.panels.findIndex((p) => p.id === 'back');
+    const f = plan.input.panels[fi]!;
+    // 어깨부터 뜬 판: 0번 고리가 맨 위
+    const top = (p: ClothPanel) => (ringY(p.pos, p, 0) > ringY(p.pos, p, p.rings - 1) ? 0 : p.rings - 1);
+    expect(top(f)).toBe(0);
+    // 목 파임 구멍은 맨 위 쪽 가운데
+    const H = f.hole!;
+    expect(H[0 * f.cols + (f.cols >> 1)]).toBe(1);
+    expect(H[0 * f.cols]).toBe(0);
+    expect(H[(f.rings - 1) * f.cols + (f.cols >> 1)]).toBe(0);
+    const offs: number[] = [];
+    let n = 0;
+    for (const p of plan.input.panels) {
+      offs.push(n);
+      n += p.cols * p.rings;
+    }
+    // 구멍 입자는 어떤 솔기에도 없음
+    const holeIds = new Set<number>();
+    H.forEach((v, i) => v && holeIds.add(offs[fi]! + i));
+    expect(plan.input.seams.some(([a, b]) => holeIds.has(a) || holeIds.has(b))).toBe(false);
+    const out = simulate({ ...plan.input, params: { frames: 60 } });
+    expect(out.ok).toBe(true);
+    for (const i of [fi, bi]) {
+      const p = plan.input.panels[i]!;
+      const t = top(p);
+      const hem = t === 0 ? p.rings - 1 : 0;
+      expect(ringY(out.pos[i]!, p, hem) - ringY(p.pos, p, hem)).toBeLessThan(5);
+      expect(Math.abs(ringY(out.pos[i]!, p, t) - ringY(p.pos, p, t))).toBeLessThan(5);
+    }
+    // 앞목 가운데(구멍 아래 첫 천)가 어깨선(맨 윗단의 천)보다 3cm 넘게 아래
+    const colTop = (j: number) => {
+      let i = 0;
+      while (i < f.rings - 1 && H[i * f.cols + j]) i++;
+      return out.pos[fi]![(i * f.cols + j) * 3 + 1]!;
+    };
+    const side = Math.max(...Array.from({ length: f.cols }, (_, j) => (H[j] ? -Infinity : out.pos[fi]![j * 3 + 1]!)));
+    expect(side - colTop(f.cols >> 1)).toBeGreaterThan(3);
   }, 30000);
 
   it('비니는 머리에 씌운 채로 있음 (위로 빠지지 않음)', () => {

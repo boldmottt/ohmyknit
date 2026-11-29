@@ -175,8 +175,10 @@ export function underarmOf(tube: Tube, flatToShoulder = false, sleeveTop = 0): n
 }
 
 /**
- * 어깨까지 뜨는 판의 목 파임이 시작하는 높이: 진동 줄임(겨드랑이 위 2cm) 위에서 다시 4cm 안에 7% 넘게 좁아지고
- * 다시 넓어지지 않는 곳 중 가장 낮은 것. 없으면 null
+ * 어깨까지 뜨는 판의 목 파임이 시작하는 높이: 진동 줄임이 끝난 위(겨드랑이 위 2cm보다는 위)에서 다시 4cm 안에
+ * 7% 넘게 좁아지고 다시 넓어지지 않는 곳 중 가장 낮은 것. 없으면 null.
+ * 진동 줄임이 끝난 곳 = 겨드랑이 위로 좁아지다가 너비가 1.2cm 넘게 그대로인 곳 (어깨부터 뜨며 진동을 길게 늘린 판은
+ * 진동 줄임이 겨드랑이 위 5~6cm까지 이어져서, 그걸 목 파임으로 잘못 봤음)
  */
 export function necklineOf(tube: Tube, underarm: number): number | null {
   const rs = [...tube.rings].sort((a, b) => a.t - b.t);
@@ -184,13 +186,26 @@ export function necklineOf(tube: Tube, underarm: number): number | null {
   const above = new Array<number>(n);
   above[n - 1] = rs[n - 1]!.rx;
   for (let i = n - 2; i >= 0; i--) above[i] = Math.max(above[i + 1]!, rs[i]!.rx);
+  let from = underarm + 2;
+  for (let i = 0; i < n; i++) {
+    if (rs[i]!.t <= underarm) continue;
+    let k = i;
+    while (k + 1 < n && rs[k + 1]!.t - rs[i]!.t <= 1.5) k++;
+    if (rs[k]!.t - rs[i]!.t >= 1.2 && rs[k]!.rx >= rs[i]!.rx * 0.985) {
+      from = Math.max(from, rs[i]!.t);
+      break;
+    }
+  }
   for (let i = 1; i < n; i++) {
-    if (rs[i]!.t <= underarm + 2) continue;
+    if (rs[i]!.t <= from) continue;
     let j = i;
-    for (let q = i - 1; q >= 0 && rs[i]!.t - rs[q]!.t <= 4 && rs[q]!.t > underarm + 2; q--) if (rs[q]!.rx > rs[j]!.rx) j = q;
+    for (let q = i - 1; q >= 0 && rs[i]!.t - rs[q]!.t <= 4 && rs[q]!.t > from; q--) if (rs[q]!.rx > rs[j]!.rx) j = q;
     const wide = rs[j]!.rx;
     if (rs[i]!.rx > wide * 0.93 || above[i]! > wide * 0.97) continue;
-    return rs[j]!.t;
+    // 넓은 구간의 맨 위 (좁아지기 바로 전): 너비가 그대로인 구간 아래쪽을 목 파임 시작으로 잡지 않게
+    let top = j;
+    for (let q = j + 1; q < i && rs[q]!.rx >= wide * 0.985; q++) top = q;
+    return rs[top]!.t;
   }
   return null;
 }

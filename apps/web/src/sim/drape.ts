@@ -345,6 +345,7 @@ function overShoulders(
   rowWidth: (k: number) => number,
   arms: { left?: ArmRing; right?: ArmRing } = {},
   neck?: { k: number; live: (k: number) => number },
+  backDepth = 1,
 ): Sheet {
   const top = tube.length;
   const ku = kAtT(tube, topY);
@@ -371,7 +372,8 @@ function overShoulders(
   };
   const a = Math.max(0.12, Math.min(0.45, shoulder / Math.max(1, width)));
   const nx = fit.neck.rx * 1.3;
-  const nz = fit.neck.rz * 1.35;
+  // 뒷목을 파지 않은 뒤판은 뒷목이 목 뒤에 더 붙음 (곡선 앞뒤 깊이만 줄임: 목 옆 자리는 앞판과 같아야 어깨선이 맞음)
+  const nz = fit.neck.rz * 1.35 * (role === 'back' ? backDepth : 1);
   const ny = fit.neck.y - 0.5;
   const zc = fit.neck.cz ?? 0;
   const inBody = (x: number, y: number, z: number) => {
@@ -606,8 +608,8 @@ function widthAtK(p: ArtPiece, k: number): number {
  * 앞목을 파면 맨 윗단에 남은 코가 두 어깨라 어깨선은 그 반. 뒤판은 앞판 어깨선 길이를 따름.
  * 목 파임이 없으면 어깨선은 너비의 32%
  */
-function shoulderTops(layout: Layout, tubes: Map<ArtPiece, Tube>): Map<ArtPiece, { shoulder: number; width: number; dip: number }> {
-  const out = new Map<ArtPiece, { shoulder: number; width: number; dip: number }>();
+function shoulderTops(layout: Layout, tubes: Map<ArtPiece, Tube>): Map<ArtPiece, { shoulder: number; width: number; dip: number; backNeck?: number }> {
+  const out = new Map<ArtPiece, { shoulder: number; width: number; dip: number; backNeck?: number }>();
   const find = (r: SimRole) => [...layout.roles].find(([, x]) => x === r)?.[0];
   const front = find('front');
   const back = find('back');
@@ -628,7 +630,9 @@ function shoulderTops(layout: Layout, tubes: Map<ArtPiece, Tube>): Map<ArtPiece,
   if (!f || !b) return out;
   const fShoulder = f.neck ? f.live / 2 : f.width * 0.32;
   out.set(front, { shoulder: fShoulder, width: f.width, dip: f.dip });
-  out.set(back, { shoulder: Math.min(fShoulder, b.width * 0.42), width: b.width, dip: Math.min(b.dip, 3) });
+  const bShoulder = Math.min(fShoulder, b.width * 0.42);
+  // 뒷목을 파지 않은 뒤판: 맨 윗단의 두 어깨 사이(뒷목)가 그대로 목 뒤를 두름 → 목둘레 곡선 길이를 이 너비에 맞춤
+  out.set(back, { shoulder: bShoulder, width: b.width, dip: Math.min(b.dip, 3), ...(b.neck ? {} : { backNeck: Math.max(0, b.width - 2 * bShoulder) }) });
   return out;
 }
 
@@ -686,13 +690,55 @@ export function drape(pieces: ArtPiece[], opts: DrapeOptions = {}): Draped {
       // 드롭숄더만: 진동 줄임이 있는 옷(셋인 소매)은 진동이 어깨 관절 쪽으로 좁아져 있는데 소매 고리는 그보다 바깥이라,
       // 진동 가장자리를 고리에 감싸면 윗부분이 가로로 늘어나 옷이 위로 딸려 올라감
       const arms = layout.drop ? { left: armRing('sleeveL'), right: armRing('sleeveR') } : {};
+      // 뒷목을 파지 않은 뒤판: 뒷목 너비가 목 뒤 반 바퀴 곡선 길이가 되게 곡선 깊이를 줄임
+      // (안 그러면 뒷목이 늘어난 채로 출발해 시뮬레이션에서 줄어들며 어깨 끝을 날개처럼 들어 올렸음)
+      const backNeck = [...tops.values()].find((t) => t.backNeck !== undefined)?.backNeck;
+      let backDepth = 1;
+      if (backNeck !== undefined) {
+        const a = fit.neck.rx * 1.3;
+        const half = (m: number) => {
+          const b = Math.max(1e-3, fit.neck.rz * 1.35 * m);
+          return (Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)))) / 2;
+        };
+        let lo = 0.35;
+        let hi = 1;
+        if (half(hi) <= backNeck) lo = hi;
+        for (let i = 0; i < 20 && hi - lo > 1e-3; i++) {
+          const m = (lo + hi) / 2;
+          if (half(m) > backNeck) hi = m;
+          else lo = m;
+        }
+        backDepth = lo;
+      }
       for (const p of flat) {
         const t = tops.get(p);
         const role = layout.roles.get(p) as 'front' | 'back';
+        const base = sheets.get(p)!;
+        if (!t) {
+          sheets.set(p, outsideBody(base, fit.reach));
+          continue;
+        }
+        const tube = tubes.get(p)!;
         const neckK = layout.necks?.get(p);
-        const rowW = (k: number) => widthAtK(p, neckK === undefined ? k : p.piece.direction === 'top_down' ? Math.max(k, neckK) : Math.min(k, neckK));
-        const neckInfo = neckK !== undefined && p.piece.direction !== 'top_down' ? { k: neckK, live: (k: number) => widthAtK(p, k) } : undefined;
-        sheets.set(p, t ? overShoulders(sheets.get(p)!, tubes.get(p)!, role, layout.topY, t.shoulder, t.width, t.dip, fit, rowW, arms, neckInfo) : outsideBody(sheets.get(p)!, fit.reach));
+        const down = p.piece.direction === 'top_down';
+        // 단 경계 k (뜬 순서) → 높이 순서(아래 → 위). 어깨부터 뜬 판은 뒤집어서 아래에서 뜬 판처럼 다룸
+        const R = tube.rings.length - 1;
+        const flip = (k: number) => (down ? R - k : k);
+        const rowW = (k: number) => {
+          const kk = flip(k);
+          return widthAtK(p, neckK === undefined ? kk : down ? Math.max(kk, neckK) : Math.min(kk, neckK));
+        };
+        const neckInfo = neckK !== undefined ? { k: flip(neckK), live: (k: number) => widthAtK(p, flip(k)) } : undefined;
+        const up: Sheet = down ? { ...base, at: (u, k) => base.at(u, R - k), inside: (u, k) => base.inside(u, R - k) } : base;
+        const upTube: Tube = down ? { ...tube, rings: [...tube.rings].reverse() } : tube;
+        const over = overShoulders(up, upTube, role, layout.topY, t.shoulder, t.width, t.dip, fit, rowW, arms, neckInfo, backDepth);
+        const hole = over.hole;
+        sheets.set(
+          p,
+          down
+            ? { ...over, at: (u, k) => over.at(u, R - k), inside: (u, k) => over.inside(u, R - k), hole: hole ? (u, k) => hole(u, R - k) : undefined }
+            : over,
+        );
       }
     }
   }
