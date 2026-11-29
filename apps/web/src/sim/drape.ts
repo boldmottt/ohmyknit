@@ -177,7 +177,7 @@ export function armAxis(pl: Placement, length: number): Axis {
   };
 }
 
-/** 축을 따라 감은 면 (소매, 마네킹 팔) */
+/** 축을 따라 감은 면 (소매) */
 export function axisSheet(rings: Ring[], axis: Axis, segs: number, bump?: (phi: number, t: number) => number): Sheet {
   return {
     rows: rings.length - 1,
@@ -198,10 +198,6 @@ export function axisSheet(rings: Ring[], axis: Axis, segs: number, bump?: (phi: 
   };
 }
 
-/** 세로축 둘레의 고리들로 만든 면 (마네킹 몸통·머리) */
-export function ringSheet(rings: Ring[], segs = 64): Sheet {
-  return tubeSheet({ kind: 'tube', rings, length: 0 }, 'extra', [0, 0, 0], segs);
-}
 
 const BINS = 240;
 
@@ -245,7 +241,7 @@ export type YokeShape = {
   neck: { rx: number; rz: number; y: number };
 };
 
-/** 요크: 아래는 감싼 선, 위는 목둘레. 어깨에서는 마네킹 위에 얹힘 */
+/** 요크: 아래는 감싼 선, 위는 목둘레. 어깨에서는 옷 틀 위에 얹힘 */
 /** 요크가 몸에 얹히는 높이 y, 방향 theta에서 몸 겉면까지의 거리 */
 type Reach = (theta: number, y: number) => number;
 
@@ -565,7 +561,7 @@ export type Draped = {
   layout: Layout;
   /** 3D에 입힌 조각의 면 (자리가 없는 조각은 없음) */
   sheets: Map<ArtPiece, Sheet>;
-  /** 다듬은 뒤의 고리 (마네킹이 옷 밖으로 안 나오게 맞추는 데 씀) */
+  /** 다듬은 뒤의 고리 (옷 틀을 옷 치수에 맞추는 데 씀) */
   tubes: Map<ArtPiece, Tube>;
   /** 소매의 팔 축 */
   axes: Map<ArtPiece, Axis>;
@@ -579,15 +575,10 @@ export type DrapeOptions = {
   /** 손으로 넣는 주름 (천 시뮬레이션의 출발 모양에는 끔: 주름은 시뮬레이션이 만듦) */
   wrinkles?: boolean;
   /**
-   * 입힐 몸 (사람 모양 마네킹): 요크가 그 어깨·목에 얹히게. 없으면 단순한 몸통 기준.
+   * 옷 틀 (도안 치수로 만든 보이지 않는 몸): 요크·앞판·뒤판이 그 어깨·목에 얹히게. 없으면 단순한 몸통 기준.
    * 조각 자리가 정해진 뒤(요크를 만들기 전)에 불러요.
    */
   body?: (layout: Layout, tubes: Map<ArtPiece, Tube>, axes: Map<ArtPiece, Axis>) => Fit | null;
-  /**
-   * 소매를 앞뒤로 옮기는 거리 (cm, 뒤가 -). 3D 모델 마네킹은 어깨 관절이 몸 가운데보다 뒤에 있어서
-   * 소매 윗단을 팔이 나오는 자리에 맞춤
-   */
-  sleeveZ?: number;
 };
 
 const SEGS: Record<SimRole, number> = { body: 224, front: 112, back: 112, yoke: 200, sleeveL: 96, sleeveR: 96, hat: 160, panel: 64, extra: 0 };
@@ -644,14 +635,6 @@ export function drape(pieces: ArtPiece[], opts: DrapeOptions = {}): Draped {
   const axes = new Map<ArtPiece, Axis>();
   const find = (r: SimRole) => [...layout.roles].find(([, x]) => x === r)?.[0];
 
-  const dz = opts.sleeveZ ?? 0;
-  if (dz) {
-    for (const [p, role] of layout.roles) {
-      const pl = layout.place.get(p);
-      if (pl && (role === 'sleeveL' || role === 'sleeveR')) layout.place.set(p, { ...pl, origin: [pl.origin[0], pl.origin[1], pl.origin[2] + dz] });
-    }
-    if (layout.shoulder) layout.shoulder = [layout.shoulder[0], layout.shoulder[1], layout.shoulder[2] + dz];
-  }
   for (const [p, role] of layout.roles) {
     const raw = layout.tubes.get(p);
     const pl = layout.place.get(p);

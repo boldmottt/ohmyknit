@@ -2,21 +2,17 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { WorkData } from '../api';
 import GarmentViewer from '../sim/GarmentViewer';
-import { BodyPicker } from '../sim/BodyPicker';
-import { useBody } from '../sim/bodyPref';
 import { PatternBoard } from '../sim/PatternBoard';
 import { pct } from '../ui';
 import { artPieces } from './assembledArt';
 
 /**
  * 3D로 입혀 보기 (CLO 3D처럼 왼쪽 3D, 오른쪽 패턴판).
- * 옷장에서 연 작품의 조각들을 마네킹에 입혀 보여 주고, 패턴판에서 조각을 고르면 3D에서도 강조돼요.
+ * 옷장에서 연 작품의 조각들을 이어 붙인 옷 결과물을 보여 주고, 패턴판에서 조각을 고르면 3D에서도 강조돼요.
  */
 export default function SimSheet({ data, onClose }: { data: WorkData; onClose: () => void }) {
   const pieces = useMemo(() => artPieces(data), [data]);
   const [active, setActive] = useState<string | undefined>(undefined);
-  const [form, setForm] = useState(true);
-  const [body, setBody] = useBody(data.project.profileId);
 
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -46,10 +42,6 @@ export default function SimSheet({ data, onClose }: { data: WorkData; onClose: (
           <h2>{data.project.name}</h2>
         </div>
         <div className="sim-actions">
-          <BodyPicker value={body} onChange={setBody} />
-          <label className="sim-toggle">
-            <input type="checkbox" checked={form} onChange={(e) => setForm(e.target.checked)} /> 마네킹 보이기
-          </label>
           <Link className="cta" to={`/project/${data.project.id}/work`}>
             이어하기 <span aria-hidden="true">↗</span>
           </Link>
@@ -64,8 +56,6 @@ export default function SimSheet({ data, onClose }: { data: WorkData; onClose: (
             pieces={pieces}
             palette={data.converted.palette}
             activeId={active}
-            mannequin={form}
-            body={body}
             onPick={(id) => setActive((a) => (a === id ? undefined : id))}
             fallback={<p className="quiet sim-nogl">이 기기에서는 3D를 그릴 수 없어서 패턴판만 보여 드려요.</p>}
           />

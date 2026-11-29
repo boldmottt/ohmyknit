@@ -50,10 +50,10 @@ describe('천 시뮬레이션', () => {
     for (const v of out.ao[0]!) expect(v).toBeGreaterThanOrEqual(0);
   });
 
-  it.each(['female', 'male'] as const)('스웨터 (%s): 요크가 어깨에 걸려 옷이 흘러내리지 않고, 고무단은 몸에 붙음', (kind) => {
+  it('스웨터: 요크가 어깨에 걸려 옷이 흘러내리지 않고, 고무단은 몸에 붙음', () => {
     const conv = convertPattern(parsePattern(SAMPLE_PATTERN), { size: 'M', myGauge: { st: 25, row: 33 } });
     const pieces = conv.pieces.map((piece) => ({ piece, completedRows: 0, gauge: { st: 25, row: 33 } }));
-    const plan = planCloth(pieces, kind)!;
+    const plan = planCloth(pieces)!;
     expect(plan).not.toBeNull();
     expect(plan.input.seams.length).toBeGreaterThan(40);
     // 요크가 있으니 아무것도 고정하지 않음 (어깨가 받침)
@@ -68,19 +68,18 @@ describe('천 시뮬레이션', () => {
     const hem = ringGirth(after, body, 0);
     const mid = ringGirth(after, body, body.rings >> 1);
     expect(hem).toBeGreaterThan(mid * RIB_REST * 0.9);
-    // 남자는 엉덩이가 가슴보다 좁아 고무단이 오므라들고, 여자는 엉덩이에 걸쳐 붙음 (풍선처럼 벌어지지 않음)
-    if (kind === 'male') expect(hem).toBeLessThan(mid * 0.95);
-    else expect(hem).toBeLessThan(mid * 1.12);
+    // 고무단이 옷 틀 엉덩이에 걸쳐 붙음 (풍선처럼 벌어지지 않음)
+    expect(hem).toBeLessThan(mid * 1.12);
   }, 30000);
 
-  it.each(['female', 'male'] as const)('어깨까지 뜨는 앞판·뒤판 (%s): 어깨에 걸려 밑단이 제자리에 늘어짐 (목으로 말려 올라가지 않음)', (kind) => {
+  it('어깨까지 뜨는 앞판·뒤판: 어깨에 걸려 밑단이 제자리에 늘어짐 (목으로 말려 올라가지 않음)', () => {
     const g = { st: 22, row: 30 };
     const conv = convertPattern(parsePattern(FLAT_PATTERN), { size: 'M', myGauge: g });
     const pieces = conv.pieces.map((piece) => ({ piece, completedRows: 0, gauge: g }));
-    const plan = planCloth(pieces, kind)!;
+    const plan = planCloth(pieces)!;
     const front = plan.input.panels.findIndex((p) => p.id === 'front');
     const back = plan.input.panels.findIndex((p) => p.id === 'back');
-    // 앞판·뒤판은 고정하지 않고(어깨 끝·진동·옆선으로 꿰맴), 몸 옆에 내린 팔과는 부딪히지 않음
+    // 앞판·뒤판은 고정하지 않고(어깨선·진동·옆선으로 꿰맴), 소매 속 팔(옷 틀)과는 부딪히지 않음
     expect(plan.input.panels[front]!.pin ?? []).toEqual([]);
     expect(plan.input.panels[back]!.pin ?? []).toEqual([]);
     expect(plan.input.colliders.some((c) => c.skip?.includes(front) && c.skip.includes(back))).toBe(true);
@@ -88,20 +87,20 @@ describe('천 시뮬레이션', () => {
     expect(out.ok).toBe(true);
     for (const i of [front, back]) {
       const p = plan.input.panels[i]!;
-      // 밑단은 목으로 말려 올라가지 않음 (전에는 팔에 밀린 옆선을 따라 20cm 넘게 말려 올라가 옷이 목에 뭉쳤음).
-      // 이 도안은 진동이 짧아(15cm) 어깨에 걸면 겨드랑이 아래 몸판이 조금 올라가는 게 맞음 → 겨드랑이보다 10cm 넘게 아래
-      expect(ringY(out.pos[i]!, p, 0) - ringY(p.pos, p, 0)).toBeLessThan(12);
+      // 밑단은 거의 제자리 (전에는 팔에 밀린 옆선을 따라 20cm 넘게 말려 올라가 옷이 목에 뭉쳤음).
+      // 옷 틀의 겨드랑이 → 목 밑동이 이 도안의 진동 깊이(15cm)에 맞춰져 있어서 어깨에 걸어도 올라가지 않음
+      expect(ringY(out.pos[i]!, p, 0) - ringY(p.pos, p, 0)).toBeLessThan(5);
       expect(ringY(out.pos[i]!, p, 0)).toBeLessThan(layoutOf(pieces).topY - 10);
       // 어깨선도 흘러내리지 않음
       expect(Math.abs(ringY(out.pos[i]!, p, p.rings - 1) - ringY(p.pos, p, p.rings - 1))).toBeLessThan(5);
     }
   });
 
-  it.each(['female', 'male'] as const)('맨투맨 (드롭숄더, %s): 소매가 진동에 틈 없이 붙고, 어깨에 걸려 제자리, 앞목은 파임', (kind) => {
+  it('맨투맨 (드롭숄더): 소매가 진동에 틈 없이 붙고, 어깨에 걸려 제자리, 앞목은 파임', () => {
     const g = { st: 22, row: 30 };
     const conv = convertPattern(parsePattern(MTM_PATTERN), { size: 'M', myGauge: g });
     const pieces = conv.pieces.map((piece) => ({ piece, completedRows: 0, gauge: g }));
-    const plan = planCloth(pieces, kind)!;
+    const plan = planCloth(pieces)!;
     const id = (s: string) => plan.input.panels.findIndex((p) => p.id === s);
     const front = id('front');
     const back = id('back');
@@ -130,7 +129,7 @@ describe('천 시뮬레이션', () => {
       expect(Math.abs(ringY(out.pos[i]!, p, 0) - ringY(p.pos, p, 0))).toBeLessThan(5);
       expect(Math.abs(ringY(out.pos[i]!, p, p.rings - 1) - ringY(p.pos, p, p.rings - 1))).toBeLessThan(5);
     }
-    // 앞목 가운데(맨 윗단 가운데 열은 구멍 → 그 열의 맨 위 천)가 목 옆 어깨선보다 4cm 넘게 아래
+    // 앞목 가운데(맨 윗단 가운데 열은 구멍 → 그 열의 맨 위 천)가 목 옆 어깨선보다 3cm 넘게 아래
     const f = plan.input.panels[front]!;
     const topRow = f.rings - 1;
     const col = (j: number) => {
@@ -140,14 +139,14 @@ describe('천 시뮬레이션', () => {
     };
     const mid = col(f.cols >> 1);
     const side = Math.max(...Array.from({ length: f.cols }, (_, j) => (f.hole![topRow * f.cols + j] ? -Infinity : out.pos[front]![(topRow * f.cols + j) * 3 + 1]!)));
-    expect(side - mid).toBeGreaterThan(4);
+    expect(side - mid).toBeGreaterThan(3);
   }, 30000);
 
-  it.each(['female', 'male'] as const)('어깨부터 뜨는 조끼 (%s): 어깨에 걸려 제자리, 앞목은 파이고, 목 파임 자리는 어깨선에 꿰매지 않음', (kind) => {
+  it('어깨부터 뜨는 조끼: 어깨에 걸려 제자리, 앞목은 파이고, 목 파임 자리는 어깨선에 꿰매지 않음', () => {
     const g = { st: 22, row: 30 };
     const conv = convertPattern(parsePattern(TOPDOWN_VEST), { size: 'M', myGauge: g });
     const pieces = conv.pieces.map((piece) => ({ piece, completedRows: 0, gauge: g }));
-    const plan = planCloth(pieces, kind)!;
+    const plan = planCloth(pieces)!;
     const fi = plan.input.panels.findIndex((p) => p.id === 'front');
     const bi = plan.input.panels.findIndex((p) => p.id === 'back');
     const f = plan.input.panels[fi]!;

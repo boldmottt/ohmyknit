@@ -6,7 +6,7 @@
  *  - 입자 사이 거리 제약: 가로·세로(원단 길이), 대각(비틀림), 한 칸 건너(굽힘)
  *    길이는 도안 치수 그대로 (콧수 ÷ 게이지, 단 수 ÷ 단 게이지). 고무단은 오므라든 길이
  *  - 솔기: 요크 아랫단 ↔ 몸판·소매 윗단을 꿰맴
- *  - 마네킹과 부딪힘(몸통 회전체·팔 관·머리 타원체) + 마찰
+ *  - 옷 틀(보이지 않는 몸)과 부딪힘(몸통 단면 쌓기·팔 관·머리) + 마찰
  *  - XPBD 작은 단계: 한 번에 아주 짧게 여러 번 → 늘어나지 않으면서도 부드럽게 접힘
  * 끝나면 주름 안쪽이 어두워지는 정도(앰비언트 오클루전)를 입자마다 구워 둬요.
  */
@@ -39,7 +39,7 @@ export type ClothPanel = {
 };
 
 export type Collider = (
-  /** 세로축 둘레의 타원 고리들 (마네킹 몸통) */
+  /** 세로축 둘레의 타원 고리들 (옷 틀 몸통) */
   | { kind: 'lathe'; t: number[]; rx: number[]; rz: number[]; margin: number; friction: number }
   /** 굵기가 변하는 관 (팔, 목) */
   | { kind: 'tube'; p: number[]; r: number[]; margin: number; friction: number }
@@ -99,7 +99,7 @@ export type ClothOutput = {
   pos: Float32Array[];
   /** 조각마다 입자의 밝기 (1 = 트인 곳, 작을수록 주름 안쪽) */
   ao: Float32Array[];
-  /** 마네킹 그늘 계산용 점유 격자 */
+  /** 주름 그늘 계산용 점유 격자 */
   occ: Occupancy;
   /** 시뮬레이션이 정상으로 끝났는지 (NaN·폭주 없음) */
   ok: boolean;
@@ -645,7 +645,7 @@ export function simulate(input: ClothInput): ClothOutput {
   });
   const out = new Float64Array(3);
   const nrm = new Float64Array(3);
-  // 마지막으로 닿은 마네킹과 그 자리의 법선: 부딪힘은 두 단계에 한 번 재지만 마찰은 매 단계 걸어요
+  // 마지막으로 닿은 옷 틀과 그 자리의 법선: 부딪힘은 두 단계에 한 번 재지만 마찰은 매 단계 걸어요
   // (안 그러면 마찰이 절반만 걸려 비니가 정수리로 올라가고 어깨에서 옷이 미끄러짐)
   const touch = new Int16Array(N).fill(-1);
   const tn = new Float32Array(N * 3);
@@ -696,7 +696,7 @@ export function simulate(input: ClothInput): ClothOutput {
       x[b3 + 1] = x[b3 + 1]! + ny * wb;
       x[b3 + 2] = x[b3 + 2]! + nz * wb;
     }
-    // 마네킹: 밀어내고, 미끄러지는 만큼 마찰로 붙잡음 (한 단계 움직임이 0.1mm도 안 돼서 밀어내기는 두 단계에 한 번)
+    // 옷 틀: 밀어내고, 미끄러지는 만큼 마찰로 붙잡음 (한 단계 움직임이 0.1mm도 안 돼서 밀어내기는 두 단계에 한 번)
     const full = step % 2 === 0 || step === steps - 1;
     for (let i = 0; i < N; i++) {
       if (w[i] === 0) continue;
@@ -762,7 +762,7 @@ export function simulate(input: ClothInput): ClothOutput {
 
 /** 늘어뜨린 위치로 그늘 굽기 (저장해 둔 위치를 다시 쓸 때도) */
 export function bakeCloth(input: ClothInput, pos: Float32Array[]): Pick<ClothOutput, 'pos' | 'ao' | 'occ'> {
-  const occ = occupancy(input.panels, pos, input.colliders);
+  const occ = occupancy(input.panels, pos);
   const ao = input.panels.map((p, i) => bakeAO(p, pos[i]!, occ));
   return { pos, ao, occ };
 }
@@ -771,7 +771,7 @@ export function bakeCloth(input: ClothInput, pos: Float32Array[]): Pick<ClothOut
 
 const CELL = 0.75;
 
-function occupancy(panels: ClothPanel[], pos: Float32Array[], colliders: Collider[]): Occupancy {
+function occupancy(panels: ClothPanel[], pos: Float32Array[]): Occupancy {
   const lo: Vec3 = [Infinity, Infinity, Infinity];
   const hi: Vec3 = [-Infinity, -Infinity, -Infinity];
   const grow = (px: number, py: number, pz: number) => {
@@ -789,14 +789,13 @@ function occupancy(panels: ClothPanel[], pos: Float32Array[], colliders: Collide
   const ny = Math.min(320, Math.ceil((hi[1] - lo[1] + pad * 2) / CELL));
   const nz = Math.min(220, Math.ceil((hi[2] - lo[2] + pad * 2) / CELL));
   const grid = new Uint8Array(nx * ny * nz);
-  let flag = 1;
   const mark = (px: number, py: number, pz: number) => {
     const ix = Math.floor((px - origin[0]) / CELL);
     const iy = Math.floor((py - origin[1]) / CELL);
     const iz = Math.floor((pz - origin[2]) / CELL);
     if (ix < 0 || iy < 0 || iz < 0 || ix >= nx || iy >= ny || iz >= nz) return;
     const k = (iy * nz + iz) * nx + ix;
-    grid[k] = grid[k]! | flag;
+    grid[k] = grid[k]! | OCC_CLOTH;
   };
   // 옷: 칸마다 3×3 점
   panels.forEach((p, pi) => {
@@ -825,96 +824,11 @@ function occupancy(panels: ClothPanel[], pos: Float32Array[], colliders: Collide
       }
     }
   });
-  // 마네킹 겉면
-  flag = 2;
-  for (const c of colliders) {
-    if (c.kind === 'loft') {
-      const rings = c.y.length;
-      const radius = (i: number, phi: number) => {
-        let ax = phi / (2 * Math.PI);
-        ax = (ax - Math.floor(ax)) * c.A;
-        const a0 = Math.floor(ax) % c.A;
-        const fa = ax - Math.floor(ax);
-        return c.r[i * c.A + a0]! * (1 - fa) + c.r[i * c.A + ((a0 + 1) % c.A)]! * fa;
-      };
-      for (let i = 0; i < rings - 1; i++) {
-        const steps = Math.max(1, Math.ceil(Math.abs(c.y[i + 1]! - c.y[i]!) / (CELL * 0.8)));
-        for (let s2 = 0; s2 <= steps; s2++) {
-          const f = s2 / steps;
-          const y = c.y[i]! + (c.y[i + 1]! - c.y[i]!) * f;
-          const cx = c.cx[i]! + (c.cx[i + 1]! - c.cx[i]!) * f;
-          const cz = c.cz[i]! + (c.cz[i + 1]! - c.cz[i]!) * f;
-          let rm = 0;
-          for (let a = 0; a < c.A; a++) rm = Math.max(rm, c.r[i * c.A + a]!);
-          const n = Math.max(16, Math.ceil((2 * Math.PI * rm) / (CELL * 0.8)));
-          for (let j = 0; j < n; j++) {
-            const phi = (2 * Math.PI * j) / n;
-            const r = radius(i, phi) * (1 - f) + radius(i + 1, phi) * f;
-            mark(cx + r * Math.cos(phi), y, cz + r * Math.sin(phi));
-          }
-        }
-      }
-    } else if (c.kind === 'lathe') {
-      const order = c.t.map((_, i) => i).sort((a, b) => c.t[a]! - c.t[b]!);
-      for (let k = 0; k < order.length - 1; k++) {
-        const a = order[k]!;
-        const b = order[k + 1]!;
-        const steps = Math.max(1, Math.ceil(Math.abs(c.t[b]! - c.t[a]!) / (CELL * 0.8)));
-        for (let s = 0; s <= steps; s++) {
-          const f = s / steps;
-          const t = c.t[a]! + (c.t[b]! - c.t[a]!) * f;
-          const rx = c.rx[a]! + (c.rx[b]! - c.rx[a]!) * f;
-          const rz = c.rz[a]! + (c.rz[b]! - c.rz[a]!) * f;
-          const n = Math.max(12, Math.ceil((2 * Math.PI * Math.max(rx, rz)) / (CELL * 0.8)));
-          for (let j = 0; j < n; j++) {
-            const th = (2 * Math.PI * j) / n;
-            mark(rx * Math.cos(th), t, rz * Math.sin(th));
-          }
-        }
-      }
-    } else if (c.kind === 'tube') {
-      const segs = c.r.length - 1;
-      for (let i = 0; i < segs; i++) {
-        const a: Vec3 = [c.p[i * 3]!, c.p[i * 3 + 1]!, c.p[i * 3 + 2]!];
-        const v: Vec3 = [c.p[i * 3 + 3]! - a[0], c.p[i * 3 + 4]! - a[1], c.p[i * 3 + 5]! - a[2]];
-        const len = Math.hypot(...v) || 1;
-        const d: Vec3 = [v[0] / len, v[1] / len, v[2] / len];
-        const ref: Vec3 = Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-        const e1 = normalize(cross(d, ref));
-        const e2 = cross(d, e1);
-        const steps = Math.max(1, Math.ceil(len / (CELL * 0.8)));
-        for (let s = 0; s <= steps; s++) {
-          const f = s / steps;
-          const r = c.r[i]! + (c.r[i + 1]! - c.r[i]!) * f;
-          const n = Math.max(10, Math.ceil((2 * Math.PI * r) / (CELL * 0.8)));
-          for (let j = 0; j < n; j++) {
-            const th = (2 * Math.PI * j) / n;
-            const cx = Math.cos(th) * r;
-            const sz = Math.sin(th) * r;
-            mark(a[0] + v[0] * f + e1[0] * cx + e2[0] * sz, a[1] + v[1] * f + e1[1] * cx + e2[1] * sz, a[2] + v[2] * f + e1[2] * cx + e2[2] * sz);
-          }
-        }
-      }
-    } else {
-      const n = 2400;
-      for (let i = 0; i < n; i++) {
-        const yy = 1 - (2 * (i + 0.5)) / n;
-        const rr = Math.sqrt(1 - yy * yy);
-        const th = i * 2.399963;
-        mark(c.c[0] + Math.cos(th) * rr * c.r[0], c.c[1] + yy * c.r[1], c.c[2] + Math.sin(th) * rr * c.r[2]);
-      }
-    }
-  }
   return { grid, nx, ny, nz, origin, cell: CELL };
 }
 
 function cross(a: Vec3, b: Vec3): Vec3 {
   return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-}
-
-function normalize(a: Vec3): Vec3 {
-  const l = Math.hypot(a[0], a[1], a[2]) || 1;
-  return [a[0] / l, a[1] / l, a[2] / l];
 }
 
 /** 구 위에 고르게 퍼진 방향들 (피보나치) */
@@ -930,16 +844,13 @@ const DIRS: Vec3[] = (() => {
   return out;
 })();
 
-/** 점유 격자 비트: 옷 */
+/** 점유 격자 비트: 옷 (옷 틀은 보이지 않아서 그늘을 드리우지 않음) */
 export const OCC_CLOTH = 1;
-/** 점유 격자 비트: 마네킹 */
-export const OCC_FORM = 2;
 
 /**
  * 점 p에서 법선 n 쪽 반구로 몇 갈래 걸어 보고, 가까이 막힌 방향이 많을수록 어둡게.
- * mask로 무엇에 가리는지 고름 (마네킹은 자기 몸에만: 반투명한 옷 아래가 지저분해 보이지 않게)
  */
-export function occlusionAt(occ: Occupancy, p: Vec3, n: Vec3, reach = 11, mask = OCC_CLOTH | OCC_FORM): number {
+export function occlusionAt(occ: Occupancy, p: Vec3, n: Vec3, reach = 11, mask = OCC_CLOTH): number {
   const { grid, nx, ny, nz, origin, cell } = occ;
   let sum = 0;
   let wsum = 0;

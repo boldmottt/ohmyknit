@@ -1,7 +1,7 @@
 import type { ArtPiece } from '../closet/assembledArt';
-import { bakeCloth, occlusionAt, OCC_FORM, separate, simulate, type ClothInput, type ClothOutput, type ClothPanel, type Collider, type Occupancy, type Seam, type Vec3 } from './cloth';
+import { bakeCloth, separate, simulate, type ClothInput, type ClothOutput, type ClothPanel, type Collider, type Seam, type Vec3 } from './cloth';
 import { drape, girth, type Draped, type Sheet } from './drape';
-import { bodyOf, bodySignature, loftReach, sleeveOffsetZ, type BodyKind, type BodyModel, type Limb } from './body';
+import { bodyOf, loftReach, type BodyModel, type Limb } from './body';
 
 /**
  * 입힌 모양(drape) → 천 시뮬레이션 → 다시 그릴 수 있는 면.
@@ -29,22 +29,19 @@ export type ClothPlan = {
   rows: number[];
 };
 
-/** 조각 모양과 입힐 몸을 정하는 것만 모은 열쇠 (진행 상태와 무관) */
-export function shapeKey(pieces: ArtPiece[], kind: BodyKind = 'female'): string {
+/** 조각 모양을 정하는 것만 모은 열쇠 (진행 상태와 무관). 옷 틀은 조각 치수로만 정해짐 */
+export function shapeKey(pieces: ArtPiece[]): string {
   return JSON.stringify([
-    kind,
-    bodySignature(kind),
     pieces.map((p) => [p.piece.id, p.piece.name, p.piece.construction, p.piece.direction, p.piece.rows.length, p.piece.totalStitches, p.gauge.st, p.gauge.row]),
   ]);
 }
 
-/** 입힐 몸에 맞춘 입힌 모양 (요크가 그 몸의 어깨·목에 얹힘) */
-export function drapeFor(pieces: ArtPiece[], kind: BodyKind, wrinkles = false): Draped {
+/** 옷 틀(도안 치수로 만든 보이지 않는 몸)에 걸친 입힌 모양 (요크가 그 어깨·목에 얹힘) */
+export function drapeFor(pieces: ArtPiece[], wrinkles = false): Draped {
   return drape(pieces, {
     wrinkles,
-    sleeveZ: sleeveOffsetZ(kind),
     body: (L, tubes, axes) => {
-      const b = bodyOf(kind, L, tubes, axes);
+      const b = bodyOf(L, tubes, axes);
       if (!b?.torso) return null;
       const T = b.torso;
       // 목 밑동 높이의 몸통 단면 가운데 (앞뒤) — 어깨까지 뜨는 앞판·뒤판의 목둘레를 그 둘레에 얹음
@@ -57,9 +54,9 @@ export function drapeFor(pieces: ArtPiece[], kind: BodyKind, wrinkles = false): 
   });
 }
 
-/** 입힌 모양의 마네킹 */
-export function bodyOfDraped(D: Draped, kind: BodyKind): BodyModel | null {
-  return bodyOf(kind, D.layout, D.tubes, D.axes);
+/** 입힌 모양의 옷 틀 */
+export function bodyOfDraped(D: Draped): BodyModel | null {
+  return bodyOf(D.layout, D.tubes, D.axes);
 }
 
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -216,13 +213,12 @@ function colEdge(p: ClothPanel, col: number) {
   return { pts, idx };
 }
 
-/** 마네킹을 부딪힘 모양으로: 몸통·머리는 단면 쌓기, 팔·허벅지·받침 목은 굵기가 변하는 관 */
+/** 옷 틀을 부딪힘 모양으로: 몸통·머리는 단면 쌓기, 팔은 굵기가 변하는 관 */
 export function bodyColliders(b: BodyModel, hat: boolean, armSkip: number[] = []): Collider[] {
   const out: Collider[] = [];
   if (b.torso) out.push({ kind: 'loft', y: b.torso.y, cx: b.torso.cx, cz: b.torso.cz, A: b.torso.A, r: b.torso.r, margin: 0.45, friction: 0.7 });
   out.push({ kind: 'loft', y: b.head.y, cx: b.head.cx, cz: b.head.cz, A: b.head.A, r: b.head.r, margin: hat ? 0.35 : 0.4, friction: hat ? 0.95 : 0.6 });
-  for (const limb of [...b.arms, ...b.hands]) out.push(...limbColliders(limb, hat ? 0.3 : 0.4, 0.5).map((c) => (armSkip.length ? { ...c, skip: armSkip } : c)));
-  for (const limb of b.limbs) out.push(...limbColliders(limb, hat ? 0.3 : 0.4, 0.5));
+  for (const limb of b.arms) out.push(...limbColliders(limb, hat ? 0.3 : 0.4, 0.5).map((c) => (armSkip.length ? { ...c, skip: armSkip } : c)));
   return out;
 }
 
@@ -263,11 +259,11 @@ function limbColliders(limb: Limb, margin: number, friction: number): Collider[]
 }
 
 /** 시뮬레이션 입력 만들기. 판(스카프 같은 한 장)은 아직 시뮬레이션하지 않아요 */
-export function planCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): ClothPlan | null {
-  const D = drapeFor(pieces, kind);
+export function planCloth(pieces: ArtPiece[]): ClothPlan | null {
+  const D = drapeFor(pieces);
   const roles = D.layout.roles;
   if ([...roles.values()].includes('panel') || D.sheets.size === 0) return null;
-  const body = bodyOfDraped(D, kind);
+  const body = bodyOfDraped(D);
   if (!body) return null;
   const panels: ClothPanel[] = [];
   const owners: Owner[] = [];
@@ -463,7 +459,7 @@ export function planCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): ClothP
   const cols = bodyColliders(body, D.layout.isHat, armSkip);
   // 몸이 옷보다 나온 곳(가슴·어깨·엉덩이)은 출발 모양을 몸 밖으로 밀어 둠
   separate(panels, cols);
-  return { key: shapeKey(pieces, kind), input: { panels, seams, colliders: cols, seed: 11 }, owners, rows };
+  return { key: shapeKey(pieces), input: { panels, seams, colliders: cols, seed: 11 }, owners, rows };
 }
 
 /* ───────── 결과를 면으로 ───────── */
@@ -540,27 +536,6 @@ export function gridSheet(panel: ClothPanel, pos: Float32Array, ao: Float32Array
   return sheet;
 }
 
-/** 아무 면에나 그늘 붙이기 (마네킹처럼 시뮬레이션하지 않은 면) */
-export function withOcclusion(sheet: Sheet, occ: Occupancy): Sheet {
-  return {
-    ...sheet,
-    ao(u, k) {
-      const p = sheet.at(u, k);
-      const e = 1e-3;
-      const a = sheet.at(sheet.closed ? u - e : Math.max(0, u - e), k);
-      const b = sheet.at(sheet.closed ? u + e : Math.min(1, u + e), k);
-      const c = sheet.at(u, Math.max(0, k - 0.05));
-      const d = sheet.at(u, Math.min(sheet.rows, k + 0.05));
-      let n = cross(sub(b, a), sub(d, c));
-      const l = Math.hypot(n[0], n[1], n[2]) || 1;
-      n = [n[0] / l, n[1] / l, n[2] / l];
-      if (dot(n, sub(p, sheet.inside(u, k))) < 0) n = [-n[0], -n[1], -n[2]];
-      // 마네킹은 자기 몸(팔·몸통 사이)에만 가림: 반투명한 옷 아래가 얼룩져 보이지 않게
-      return 0.35 + 0.65 * occlusionAt(occ, p, n, 12, OCC_FORM);
-    },
-  };
-}
-
 /** 시뮬레이션 결과를 입힌 모양에 반영 (조각 면을 늘어뜨린 면으로 바꿈) */
 /**
  * 목 파임 구멍 자리(넓이 없이 목선에 모아 둔 입자)를 시뮬레이션 뒤에 다시 한 점으로 모음: 열마다 맨 위 천 입자
@@ -588,8 +563,8 @@ function collapseHole(panel: ClothPanel, pos: Float32Array): Float32Array {
   return out;
 }
 
-export function applyCloth(pieces: ArtPiece[], kind: BodyKind, plan: ClothPlan, out: ClothOutput): Draped {
-  const D = drapeFor(pieces, kind);
+export function applyCloth(pieces: ArtPiece[], plan: ClothPlan, out: ClothOutput): Draped {
+  const D = drapeFor(pieces);
   const byId = new Map(pieces.map((p) => [p.piece.id, p]));
   plan.owners.forEach((o, i) => {
     const panel = plan.input.panels[i]!;
@@ -643,22 +618,22 @@ function run(input: ClothInput): Promise<ClothOutput> {
 }
 
 /** 이미 늘어뜨린 모양이 있으면 그것으로 입힌 모양 (없으면 null) */
-export function clothDraped(pieces: ArtPiece[], kind: BodyKind = 'female'): Draped | null {
-  const hit = done.get(shapeKey(pieces, kind));
-  return hit ? applyCloth(pieces, kind, hit.plan, hit.out) : null;
+export function clothDraped(pieces: ArtPiece[]): Draped | null {
+  const hit = done.get(shapeKey(pieces));
+  return hit ? applyCloth(pieces, hit.plan, hit.out) : null;
 }
 
 /** 계산 방식이 바뀌면 올려서 예전에 저장한 모양을 쓰지 않게 */
-const CLOTH_VERSION = 24;
+const CLOTH_VERSION = 26;
 
 /** 늘어뜨린 모양을 계산해 둠 (이미 했거나 하는 중이면 그대로). 한 번 계산한 모양은 기기에 저장 */
-export function ensureCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): Promise<boolean> {
-  const key = shapeKey(pieces, kind);
+export function ensureCloth(pieces: ArtPiece[]): Promise<boolean> {
+  const key = shapeKey(pieces);
   if (done.has(key)) return Promise.resolve(!!done.get(key));
   let job = pending.get(key);
   if (!job) {
     job = (async (): Promise<Done | null> => {
-      const plan = planCloth(pieces, kind);
+      const plan = planCloth(pieces);
       if (!plan) return null;
       const store = `${CLOTH_VERSION}|${key}`;
       const saved = await loadCloth(store);

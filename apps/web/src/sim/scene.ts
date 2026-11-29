@@ -3,13 +3,10 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { DEFAULT_MAIN, type Palette } from '@knitcloset/knit-render';
 import type { ArtPiece } from '../closet/assembledArt';
 import type { Sheet } from './drape';
-import { bodyOf, emptyBody, limbSheet, loftSheet, type BodyKind, type BodyModel } from './body';
-import { occlusionAt, OCC_FORM, type Occupancy } from './cloth';
 import { makeKnitMaterial, rowDataTexture } from './fabric';
-import { addOcclusion, edgePath, patch } from './mesh';
-import { clothDraped, drapeFor, shapeKey, withOcclusion } from './drapeSim';
+import { edgePath, patch } from './mesh';
+import { clothDraped, drapeFor } from './drapeSim';
 import { pieceMaps, plainMaps, type KnitMaps } from './textures';
-import { addWeave, weaveTexture } from './formFabric';
 
 /**
  * 3D 조립 시뮬레이션 (CLO 3D처럼 패턴판을 바느질한 자리에 입혀 봄).
@@ -17,7 +14,8 @@ import { addWeave, weaveTexture } from './formFabric';
  * 조각마다 입힌 면(drape.ts)을 만들고 그 조각의 코 격자대로 니트 재질(fabric.ts)을 입혀요.
  * 다 뜬 단까지는 불투명한 원단, 남은 단은 같은 무늬가 반투명하게 비치는 완성 모습.
  * 지금 뜨는 단에서 뜬 코까지 불투명하고, 그 자리에 줄바늘이 걸려 있어요.
- * 마네킹(몸통·팔, 모자는 머리)에 입혀서 조각들이 어떻게 이어지는지 보여 줍니다.
+ * 사람 마네킹 없이 옷 결과물만 보여요: 도안 치수로 만든 보이지 않는 옷 틀(body.ts)에 걸쳐 모양을 잡고
+ * 틀은 그리지 않아서, 목·밑단·소맷부리 안으로 옷 안쪽이 보이는 고스트 마네킹 사진처럼.
  */
 
 export const GHOST_OPACITY = 0.3;
@@ -47,152 +45,7 @@ export class TexCache {
   }
 }
 
-/** 마네킹: 재봉용 드레스폼처럼 크림색 린넨을 팽팽하게 씌운 천 (색은 천 텍스처, 여기는 살짝 물들이는 색) */
-const FORM_COLOR = 0xffffff;
-const POLE_COLOR = 0x9a9aa2;
-/** 발밑 판: 나무 받침처럼 따뜻한 회갈색 */
-const BASE_COLOR = 0x8f8780;
-/** 이음선: 천 조각을 이은 박음선 (천보다 조금 진한 실) */
-const SEAM_COLOR = 0xb9ad9a;
-
-function formMesh(sheet: Sheet, mat: THREE.Material, occ: Occupancy | undefined, name: string): THREE.Mesh {
-  const m = new THREE.Mesh(patch(occ ? withOcclusion(sheet, occ) : sheet, 0, sheet.rows, 0, 1)!, mat);
-  m.castShadow = true;
-  m.receiveShadow = true;
-  m.name = name;
-  return m;
-}
-
-let weave: ReturnType<typeof weaveTexture> | null = null;
-function formMaterial() {
-  weave ??= weaveTexture(8);
-  const tex = weave;
-  // 무광 천 (가벼운 재질: 휴대폰에서도 옷장 그림이 빨리 나오게)
-  const mat = new THREE.MeshStandardMaterial({ color: FORM_COLOR, roughness: 0.94, metalness: 0 });
-  mat.onBeforeCompile = (shader) => {
-    addOcclusion(shader, 0.75);
-    addWeave(shader, tex);
-  };
-  mat.customProgramCacheKey = () => 'form-weave-3';
-  return mat;
-}
-
-/**
- * 3D 모델 마네킹 겉면 (꼭짓점·삼각형 그대로, 법선은 다시 계산).
- * 천 시뮬레이션 결과가 있으면 자기 몸에 가린 곳(겨드랑이·팔 안쪽)만 그늘 — 옷에는 가리지 않게
- */
-function formModelMesh(f: NonNullable<BodyModel['form']>, mat: THREE.Material, occ: Occupancy | undefined): THREE.Mesh {
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(f.pos, 3));
-  g.setIndex(new THREE.BufferAttribute(f.index, 1));
-  g.computeVertexNormals();
-  const n = f.pos.length / 3;
-  const ao = new Float32Array(n).fill(1);
-  if (occ) {
-    const N = g.getAttribute('normal');
-    for (let i = 0; i < n; i++) {
-      ao[i] = 0.35 + 0.65 * occlusionAt(occ, [f.pos[i * 3]!, f.pos[i * 3 + 1]!, f.pos[i * 3 + 2]!], [N.getX(i), N.getY(i), N.getZ(i)], 12, OCC_FORM);
-    }
-  }
-  g.setAttribute('occlusion', new THREE.BufferAttribute(ao, 1));
-  const m = new THREE.Mesh(g, mat);
-  m.castShadow = true;
-  m.receiveShadow = true;
-  m.name = 'torso';
-  return m;
-}
-
-/** 같은 몸이면 다시 만들지 않음 (+1 할 때마다 마네킹 그늘까지 다시 계산하지 않게) */
-const formCache = new Map<string, THREE.Group>();
-
-function disposeGroup(g: THREE.Object3D) {
-  g.traverse((o) => {
-    if (o instanceof THREE.Mesh) {
-      o.geometry.dispose();
-      (o.material as THREE.Material).dispose();
-    }
-  });
-}
-
-/** 사람 모양 마네킹: 몸통·머리(단면 쌓기), 팔·손·손가락·다리·발(관), 이음선, 발밑 판 */
-function bodyGroup(b: BodyModel, occ: Occupancy | undefined, key: string): THREE.Group {
-  const hit = formCache.get(key);
-  if (hit) return hit.clone();
-  const grp = new THREE.Group();
-  grp.name = 'form';
-  const mat = formMaterial();
-  if (b.form) {
-    grp.add(formModelMesh(b.form, mat, occ));
-    // 3D 모델 밖에 붙는 것 (모자 받침의 목)
-    for (const d of b.details) grp.add(formMesh(limbSheet(d, 48), mat, occ, 'detail'));
-  } else {
-    if (b.torso) grp.add(formMesh(loftSheet(b.torso, 128), mat, occ, 'torso'));
-    grp.add(formMesh(loftSheet(b.head, 144), mat, occ, 'head'));
-    for (const arm of b.arms) grp.add(formMesh(limbSheet(arm, 56), mat, occ, 'arm'));
-    for (const hand of b.hands) grp.add(formMesh(limbSheet(hand, 48), mat, occ, 'hand'));
-    for (const limb of b.limbs) grp.add(formMesh(limbSheet(limb, 48), mat, occ, 'limb'));
-    for (const d of b.details) grp.add(formMesh(limbSheet(d, 24), mat, occ, 'detail'));
-  }
-  if (b.seams.length) {
-    const seamMat = new THREE.MeshStandardMaterial({ color: SEAM_COLOR, roughness: 0.8 });
-    for (const line of b.seams) {
-      const pts = line.map((p) => new THREE.Vector3(...p));
-      const closed = pts.length > 2 && pts[0]!.distanceTo(pts[pts.length - 1]!) < 1e-6;
-      if (closed) pts.pop();
-      const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts, closed, 'centripetal'), pts.length * 2, 0.08, 5, closed);
-      const m = new THREE.Mesh(g, seamMat);
-      m.name = 'seam';
-      grp.add(m);
-    }
-  }
-  if (b.pole) {
-    const { a, b: e, r } = b.pole;
-    const len = Math.hypot(e[0] - a[0], e[1] - a[1], e[2] - a[2]);
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(r, r, len, 20), new THREE.MeshStandardMaterial({ color: POLE_COLOR, metalness: 0.85, roughness: 0.3 }));
-    pole.position.set((a[0] + e[0]) / 2, (a[1] + e[1]) / 2, (a[2] + e[2]) / 2);
-    pole.castShadow = true;
-    pole.name = 'pole';
-    grp.add(pole);
-  }
-  if (b.base) {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(b.base.r * 0.97, b.base.r, b.base.h, 64), new THREE.MeshStandardMaterial({ color: BASE_COLOR, roughness: 0.45, metalness: 0.1 }));
-    base.position.set(...b.base.c);
-    base.castShadow = true;
-    base.receiveShadow = true;
-    base.name = 'base';
-    grp.add(base);
-  }
-  formCache.set(key, grp);
-  if (formCache.size > 10) {
-    const [first, old] = formCache.entries().next().value as [string, THREE.Group];
-    formCache.delete(first);
-    disposeGroup(old);
-  }
-  return grp.clone();
-}
-
-/** 보이는 부분: 몸통·머리·팔 (허벅지·받침 빼고) */
-function formFocus(g: THREE.Object3D): THREE.Box3 {
-  const box = new THREE.Box3();
-  g.traverse((o) => {
-    if (o instanceof THREE.Mesh && (o.name === 'torso' || o.name === 'head' || o.name === 'arm')) box.expandByObject(o);
-  });
-  return box;
-}
-
-/** 아무것도 안 입은 마네킹 (새 작품 자리) */
-export function buildEmptyForm(kind: BodyKind = 'female'): { group: THREE.Group; focus: THREE.Box3 } {
-  const group = bodyGroup(emptyBody(kind), undefined, `empty|${kind}`);
-  const focus = formFocus(group);
-  // 허리 아래 조금까지
-  focus.min.y = Math.max(focus.min.y, focus.max.y - 82);
-  return { group, focus };
-}
-
 export type ModelOptions = {
-  mannequin: boolean;
-  /** 입힐 몸 (여자·남자) */
-  body?: BodyKind;
   activeId?: string;
 };
 
@@ -200,7 +53,7 @@ export type Model = {
   group: THREE.Group;
   /** 조각 메시 (누르면 그 조각을 찾는 데 씀) */
   pickables: THREE.Mesh[];
-  /** 카메라가 담을 범위: 옷과 머리 (마네킹 다리·받침은 빼고) */
+  /** 카메라가 담을 범위: 옷 */
   focus: THREE.Box3;
   dispose(): void;
 };
@@ -215,7 +68,8 @@ function knitMaterials(maps: KnitMaps, yarn: string, tex: TexCache, active: bool
   const rowData = rowDataTexture(maps.rowData, maps.rows);
   const base = { map: tex.get(maps.color, true), rowData, rows: maps.rows, yarn };
   const knit = makeKnitMaterial({ ...base, glow: active ? 0.16 : 0 });
-  const inner = makeKnitMaterial({ ...base, side: THREE.BackSide, tint: 0x8f8780 });
+  // 안면: 목·밑단·소맷부리 안으로 보이는 옷 안쪽 (고스트 마네킹 사진처럼 밝게, 겉보다 살짝만 어둡게)
+  const inner = makeKnitMaterial({ ...base, side: THREE.BackSide, tint: 0xeae2d7 });
   const ghost = makeKnitMaterial({ ...base, side: THREE.DoubleSide, opacity: active ? GHOST_OPACITY + 0.14 : GHOST_OPACITY, glow: active ? 0.25 : 0 });
   bin.push(rowData, knit, inner, ghost);
   return { knit, inner, ghost };
@@ -313,9 +167,8 @@ function pieceMeshes(
 }
 
 export function buildModel(pieces: ArtPiece[], palette: Palette, tex: TexCache, opts: ModelOptions): Model | null {
-  // 천 시뮬레이션을 마쳤으면 늘어뜨린 모양, 아직이면 계산한 모양 (둘 다 고른 몸에 맞춤)
-  const kind = opts.body ?? 'female';
-  const D = clothDraped(pieces, kind) ?? drapeFor(pieces, kind, true);
+  // 천 시뮬레이션을 마쳤으면 늘어뜨린 모양, 아직이면 계산한 모양 (둘 다 도안 치수로 만든 옷 틀에 걸침)
+  const D = clothDraped(pieces) ?? drapeFor(pieces, true);
   if (D.sheets.size === 0) return null;
   const group = new THREE.Group();
   const pickables: THREE.Mesh[] = [];
@@ -364,15 +217,8 @@ export function buildModel(pieces: ArtPiece[], palette: Palette, tex: TexCache, 
     }
   }
 
-  // 카메라 범위: 옷 + 머리 (다리·받침은 화면 밖으로 잘려도 됨)
+  // 카메라 범위: 옷만
   const focus = new THREE.Box3().setFromObject(group);
-  const body = bodyOf(kind, D.layout, D.tubes, D.axes);
-  if (body) {
-    focus.max.y = Math.max(focus.max.y, body.top + 1.5);
-    if (!body.torso) focus.min.y = Math.min(focus.min.y, body.head.y[0]! - 2);
-    else focus.min.y -= 6;
-    if (opts.mannequin) group.add(bodyGroup(body, D.occ, `${shapeKey(pieces, kind)}|${D.occ ? 'occ' : ''}`));
-  }
 
   return {
     group,
@@ -436,7 +282,8 @@ export function makeStage(renderer: THREE.WebGLRenderer) {
     cam.far = r * 6;
     cam.updateProjectionMatrix();
     rim.position.set(c.x + r, c.y + r * 0.6, c.z - r * 1.2);
-    floor.position.set(c.x, box.min.y - 0.3, c.z);
+    // 옷이 떠 있는 것처럼: 바닥은 옷 아래로 조금 떨어져 부드러운 그림자만
+    floor.position.set(c.x, box.min.y - r * 0.12, c.z);
     floor.scale.set(r * 1.3, r * 1.3, 1);
   };
   return {
