@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { convertPattern } from '@knitcloset/gauge-engine';
 import { parsePattern, SAMPLE_BEANIE, SAMPLE_PATTERN } from '@knitcloset/pattern-schema';
 import { loftGirth, loftReach, specHeadGirth, type Loft } from './body';
+import { babyness } from './shape';
 import { separate, type ClothPanel } from './cloth';
 import { bodyColliders, bodyOfDraped, drapeFor } from './drapeSim';
 import { FLAT_PATTERN, MTM_PATTERN, TOPDOWN_VEST } from './testPatterns';
@@ -80,6 +81,21 @@ describe('옷 틀 (보이지 않는 몸)', () => {
     const { body } = draped(TOPDOWN_VEST, 'M', { st: 22, row: 30 });
     expect(body.torso).not.toBeNull();
     expect(body.arms.length).toBe(0);
+  });
+
+  it('아기 옷은 아기 몸처럼: 가슴둘레가 작을수록 배·허리가 가슴보다 굵은 통통한 몸통, 어른 옷은 곧은 기둥', () => {
+    expect(babyness(95)).toBe(0);
+    expect(babyness(50)).toBe(1);
+    expect(babyness(70)).toBeGreaterThan(0.3);
+    expect(babyness(70)).toBeLessThan(0.7);
+    const side = (pattern: Parameters<typeof parsePattern>[0]) => {
+      const { D, body } = draped(pattern, 'M', { st: 22, row: 30 });
+      const a = D.layout.topY;
+      return loftReach(body.torso!, 0, a - 18) / loftReach(body.torso!, 0, a - 5);
+    };
+    // 조끼(가슴 약 69cm, 반쯤 아이)는 배 높이 옆 폭이 가슴보다 넓고, 어른 맨투맨은 가슴보다 좁음
+    expect(side(TOPDOWN_VEST)).toBeGreaterThan(1.03);
+    expect(side(MTM_PATTERN)).toBeLessThan(1);
   });
 
   it('모자: 머리 둘레가 모자를 씌운 둘레와 같음', () => {

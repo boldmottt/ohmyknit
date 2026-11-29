@@ -216,6 +216,15 @@ export type Placement = { origin: [number, number, number]; tilt: number };
 /** 팔이 몸에서 벌어지는 각도 */
 export const ARM_ANGLE = 0.42;
 
+/**
+ * 아기·아이 옷인 정도 (0 = 어른, 1 = 아기): 옷의 가슴둘레가 작을수록 (84cm 이상 어른 → 56cm 이하 아기).
+ * 옷 틀이 아기 몸처럼 되고(배가 동그랗게, 어깨는 좁고 둥글게, 목은 짧고 굵게) 소매도 조금 더 벌어짐
+ */
+export function babyness(chest: number): number {
+  const v = Math.max(0, Math.min(1, (84 - chest) / (84 - 56)));
+  return v * v * (3 - 2 * v);
+}
+
 export type Layout = {
   roles: Map<ArtPiece, SimRole>;
   tubes: Map<ArtPiece, Tube>;
@@ -331,6 +340,7 @@ export function layoutOf(pieces: ArtPiece[]): Layout {
   if (yoke) place.set(yoke, { origin: [0, topY, 0], tilt: 0 });
 
   let shoulder: [number, number, number] | null = null;
+  const baby = babyness(Math.PI * (3 * (topRx + topRz) - Math.sqrt((3 * topRx + topRz) * (topRx + 3 * topRz))));
   for (const side of ['sleeveL', 'sleeveR'] as const) {
     const s = find(side);
     if (!s) continue;
@@ -340,7 +350,8 @@ export function layoutOf(pieces: ArtPiece[]): Layout {
     // 소매 윗단 가운데를 겨드랑이 바깥 어깨 자리에
     const anchor: [number, number, number] = [sx * (topRx + up.rx * 0.45), topY + up.rx * 0.55, 0];
     if (side === 'sleeveL') shoulder = anchor;
-    const tilt = sx * ARM_ANGLE; // 왼쪽 소매: 축(소맷부리 → 어깨)이 오른쪽 위로
+    // 왼쪽 소매: 축(소맷부리 → 어깨)이 오른쪽 위로. 아기 옷은 팔을 조금 더 벌린 모습
+    const tilt = sx * (ARM_ANGLE + 0.2 * baby);
     const dir = [-Math.sin(tilt), Math.cos(tilt)];
     place.set(s, { origin: [anchor[0] - dir[0]! * t.length, anchor[1] - dir[1]! * t.length, 0], tilt });
     if (!shoulder && side === 'sleeveR') shoulder = [-anchor[0], anchor[1], 0];

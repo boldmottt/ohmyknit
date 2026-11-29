@@ -1,5 +1,5 @@
 import type { Axis } from './drape';
-import { type Layout, type Ring, type SimRole, type Tube } from './shape';
+import { babyness, type Layout, type Ring, type SimRole, type Tube } from './shape';
 import type { ArtPiece } from '../closet/assembledArt';
 
 /**
@@ -541,6 +541,12 @@ const ARM_FILL = 0.72;
  */
 const UPPER = 1.6;
 
+/** 아기 몸의 굴곡 (기준 cm, 아기인 정도만큼): 앞으로 동그랗게 나온 배, 살짝 둥근 등 */
+const BABY_BUMPS: Bump[] = [
+  { y: -24, below: 18, above: 14, phi: 90, spread: 62, amp: 2.6 },
+  { y: -14, below: 14, above: 12, phi: -90, spread: 70, amp: 0.8 },
+];
+
 export function bodyFor(L: Layout, tubes: Map<ArtPiece, Tube>, axes: Map<ArtPiece, Axis>): BodyModel {
   const main = find(L, 'body') ?? find(L, 'front');
   const tube = main ? tubes.get(main) : undefined;
@@ -553,16 +559,29 @@ export function bodyFor(L: Layout, tubes: Map<ArtPiece, Tube>, axes: Map<ArtPiec
     const top = sorted.slice(Math.floor(sorted.length * 0.6));
     chest = top.reduce((s, r) => s + ellipsePerimeter(r.rx, r.rz || r.rx * 0.76), 0) / Math.max(1, top.length);
   }
+  // 아기 몸에 가까운 정도 (가슴둘레가 작은 옷일수록)
+  const baby = babyness(chest);
   const sw = clamp(chest / 1.06 / specChest(), 0.35, 1.5);
   const sh = clamp(Math.pow(sw, 0.6), 0.5, 1.25);
-  // 겨드랑이 위 높이 배율: 어깨까지 뜨는 앞판·뒤판은 진동 깊이(겨드랑이 → 맨 윗단)가 틀의 겨드랑이 → 목 밑동이 되게
-  let up = sh * UPPER;
+  // 겨드랑이 위 높이 배율: 어깨까지 뜨는 앞판·뒤판은 진동 깊이(겨드랑이 → 맨 윗단)가 틀의 겨드랑이 → 목 밑동이 되게.
+  // 아니면 보통 사람 비율 (아기는 목이 짧음)
+  let up = sh * UPPER * (1 - 0.25 * baby);
   if (tube && main && L.roles.get(main) === 'front' && tube.length > L.topY + 3) up = clamp((tube.length - L.topY) / (SPEC.neckY + 1.5), 0.5, 2.4);
   const armpitY = L.topY + 1.5 * up;
-  // 겨드랑이 위 단면·굴곡만 up 배로 (loftFrom은 sh배로 키우니 그 비율만큼 미리 늘려 둠)
+  // 겨드랑이 위 단면·굴곡만 up 배로 (loftFrom은 sh배로 키우니 그 비율만큼 미리 늘려 둠).
+  // 아기: 배와 허리가 가슴만큼 굵은 통통한 몸통, 좁고 둥근 어깨 (어깨 공이 작음)
   const k = up / sh;
-  const sections = SPEC.torso.map((s) => (s.y > 0 ? { ...s, y: s.y * k } : s));
-  const bumps = SPEC.bumps.map((b) => (b.y > 0 ? { ...b, y: b.y * k, below: b.below * k, above: b.above * k } : b));
+  const sections = SPEC.torso.map((s) => {
+    const t = s.y > 0 ? { ...s, y: s.y * k } : { ...s };
+    if (s.y < -11) t.w = s.w * (1 + 0.14 * baby);
+    if (s.y > 0 && s.y < 9) t.w = s.w * (1 - 0.1 * baby);
+    return t;
+  });
+  const bumps = [...SPEC.bumps, ...BABY_BUMPS.map((b) => ({ ...b, amp: b.amp * baby }))].map((b) => {
+    const t = b.y > 0 ? { ...b, y: b.y * k, below: b.below * k, above: b.above * k } : b;
+    // 어깨 공(삼각근)은 아기일수록 작게
+    return b.amp > 3 ? { ...t, amp: b.amp * (1 - 0.6 * baby) } : t;
+  });
   const torso = loftFrom(sections, bumps, { sw, sh, y0: armpitY });
   const hs = ((sw + up) / 2) * 1.04;
   const chinY = armpitY + SPEC.chin * up;
@@ -587,7 +606,8 @@ export function bodyFor(L: Layout, tubes: Map<ArtPiece, Tube>, axes: Map<ArtPiec
     head,
     arms,
     top: chinY + headTop() * hs,
-    neck: { y: armpitY + SPEC.neckY * up, rx: SPEC.neckFit.w * sw, rz: SPEC.neckFit.d * sw },
+    // 아기 목은 짧고 굵음
+    neck: { y: armpitY + SPEC.neckY * up, rx: SPEC.neckFit.w * sw * (1 + 0.15 * baby), rz: SPEC.neckFit.d * sw * (1 + 0.15 * baby) },
   };
 }
 
