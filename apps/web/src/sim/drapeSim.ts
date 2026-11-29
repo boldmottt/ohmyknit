@@ -1,7 +1,7 @@
 import type { ArtPiece } from '../closet/assembledArt';
-import { bakeCloth, occlusionAt, OCC_FORM, separate, simulate, type ClothInput, type ClothOutput, type ClothPanel, type Collider, type Occupancy, type Seam, type Vec3 } from './cloth';
+import { bakeCloth, separate, simulate, type ClothInput, type ClothOutput, type ClothPanel, type Collider, type Seam, type Vec3 } from './cloth';
 import { drape, girth, type Draped, type Sheet } from './drape';
-import { bodyOf, bodySignature, loftReach, sleeveOffsetZ, type BodyKind, type BodyModel, type Limb } from './body';
+import { bodyOf, loftReach, type BodyModel, type Limb } from './body';
 
 /**
  * 입힌 모양(drape) → 천 시뮬레이션 → 다시 그릴 수 있는 면.
@@ -29,30 +29,34 @@ export type ClothPlan = {
   rows: number[];
 };
 
-/** 조각 모양과 입힐 몸을 정하는 것만 모은 열쇠 (진행 상태와 무관) */
-export function shapeKey(pieces: ArtPiece[], kind: BodyKind = 'female'): string {
+/** 조각 모양을 정하는 것만 모은 열쇠 (진행 상태와 무관). 옷 틀은 조각 치수로만 정해짐 */
+export function shapeKey(pieces: ArtPiece[]): string {
   return JSON.stringify([
-    kind,
-    bodySignature(kind),
     pieces.map((p) => [p.piece.id, p.piece.name, p.piece.construction, p.piece.direction, p.piece.rows.length, p.piece.totalStitches, p.gauge.st, p.gauge.row]),
   ]);
 }
 
-/** 입힐 몸에 맞춘 입힌 모양 (요크가 그 몸의 어깨·목에 얹힘) */
-export function drapeFor(pieces: ArtPiece[], kind: BodyKind, wrinkles = false): Draped {
+/** 옷 틀(도안 치수로 만든 보이지 않는 몸)에 걸친 입힌 모양 (요크가 그 어깨·목에 얹힘) */
+export function drapeFor(pieces: ArtPiece[], wrinkles = false): Draped {
   return drape(pieces, {
     wrinkles,
-    sleeveZ: sleeveOffsetZ(kind),
     body: (L, tubes, axes) => {
-      const b = bodyOf(kind, L, tubes, axes);
-      return b?.torso ? { reach: (theta, y) => loftReach(b.torso!, theta, y), neck: b.neck } : null;
+      const b = bodyOf(L, tubes, axes);
+      if (!b?.torso) return null;
+      const T = b.torso;
+      // 목 밑동 높이의 몸통 단면 가운데 (앞뒤) — 어깨까지 뜨는 앞판·뒤판의 목둘레를 그 둘레에 얹음
+      let i = 0;
+      T.y.forEach((y, j) => {
+        if (Math.abs(y - b.neck.y) < Math.abs(T.y[i]! - b.neck.y)) i = j;
+      });
+      return { reach: (theta, y) => loftReach(T, theta, y), neck: { ...b.neck, cz: T.cz[i] ?? 0 } };
     },
   });
 }
 
-/** 입힌 모양의 마네킹 */
-export function bodyOfDraped(D: Draped, kind: BodyKind): BodyModel | null {
-  return bodyOf(kind, D.layout, D.tubes, D.axes);
+/** 입힌 모양의 옷 틀 */
+export function bodyOfDraped(D: Draped): BodyModel | null {
+  return bodyOf(D.layout, D.tubes, D.axes);
 }
 
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -131,7 +135,12 @@ function sampleSheet(id: string, sheet: Sheet, o: SampleOpts): ClothPanel {
   const jm = Math.floor(cols / 4);
   const n = cross(sub(P(im, Math.min(cols - 1, jm + 1)), P(im, Math.max(0, jm - 1))), sub(P(Math.min(rings - 1, im + 1), jm), P(Math.max(0, im - 1), jm)));
   const orient = dot(n, sub(P(im, jm), sheet.inside(uOf(jm), kOf(im)))) < 0 ? -1 : 1;
-  return { id, closed: sheet.closed, cols, rings, pos, restU, restK, orient };
+  let hole: Uint8Array | undefined;
+  if (sheet.hole) {
+    hole = new Uint8Array(rings * cols);
+    for (let i = 0; i < rings; i++) for (let j = 0; j < cols; j++) hole[i * cols + j] = sheet.hole(uOf(j), kOf(i)) ? 1 : 0;
+  }
+  return { id, closed: sheet.closed, cols, rings, pos, restU, restK, orient, hole };
 }
 
 /** 고리 i의 평균 높이 */
@@ -204,12 +213,12 @@ function colEdge(p: ClothPanel, col: number) {
   return { pts, idx };
 }
 
-/** 마네킹을 부딪힘 모양으로: 몸통·머리는 단면 쌓기, 팔·허벅지·받침 목은 굵기가 변하는 관 */
-export function bodyColliders(b: BodyModel, hat: boolean): Collider[] {
+/** 옷 틀을 부딪힘 모양으로: 몸통·머리는 단면 쌓기, 팔은 굵기가 변하는 관 */
+export function bodyColliders(b: BodyModel, hat: boolean, armSkip: number[] = []): Collider[] {
   const out: Collider[] = [];
   if (b.torso) out.push({ kind: 'loft', y: b.torso.y, cx: b.torso.cx, cz: b.torso.cz, A: b.torso.A, r: b.torso.r, margin: 0.45, friction: 0.7 });
   out.push({ kind: 'loft', y: b.head.y, cx: b.head.cx, cz: b.head.cz, A: b.head.A, r: b.head.r, margin: hat ? 0.35 : 0.4, friction: hat ? 0.95 : 0.6 });
-  for (const limb of [...b.arms, ...b.hands, ...b.limbs]) out.push(...limbColliders(limb, hat ? 0.3 : 0.4, 0.5));
+  for (const limb of b.arms) out.push(...limbColliders(limb, hat ? 0.3 : 0.4, 0.5).map((c) => (armSkip.length ? { ...c, skip: armSkip } : c)));
   return out;
 }
 
@@ -250,11 +259,11 @@ function limbColliders(limb: Limb, margin: number, friction: number): Collider[]
 }
 
 /** 시뮬레이션 입력 만들기. 판(스카프 같은 한 장)은 아직 시뮬레이션하지 않아요 */
-export function planCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): ClothPlan | null {
-  const D = drapeFor(pieces, kind);
+export function planCloth(pieces: ArtPiece[]): ClothPlan | null {
+  const D = drapeFor(pieces);
   const roles = D.layout.roles;
   if ([...roles.values()].includes('panel') || D.sheets.size === 0) return null;
-  const body = bodyOfDraped(D, kind);
+  const body = bodyOfDraped(D);
   if (!body) return null;
   const panels: ClothPanel[] = [];
   const owners: Owner[] = [];
@@ -271,8 +280,12 @@ export function planCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): ClothP
   for (const [p, sheet] of D.sheets) {
     const role = roles.get(p)!;
     if (role === 'extra' || sheet.rows === 0) continue;
+    const neck = D.layout.necks?.get(p);
+    // 목 파임 뒤의 단은 그 전 너비 (목에서 막은 코는 구멍: 어깨 위로 넘어간 판은 그 자리를 목선에 모아 두고
+    // 시뮬레이션도 그 자리는 처음 모양 그대로 — sheet.hole)
+    const widthRow = (k: number) => (neck === undefined ? k : p.piece.direction === 'top_down' ? Math.max(k, neck) : Math.min(k, neck));
     const panel = sampleSheet(p.piece.id, sheet, {
-      width: (k) => patternWidth(p, k),
+      width: (k) => patternWidth(p, widthRow(k)),
       rowHeight: 10 / p.gauge.row,
       cinch: (k, span) => 1 - (1 - RIB_REST) * ribAt(p, k, span),
     });
@@ -290,6 +303,8 @@ export function planCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): ClothP
   const seams: Seam[] = [];
   const yokeIdx = owners.findIndex((o) => (o === 'impliedYoke' ? true : roles.get(o) === 'yoke'));
   const isTopPiece = (o: Owner) => o !== 'impliedYoke' && ['body', 'front', 'back', 'sleeveL', 'sleeveR'].includes(roles.get(o)!);
+  // 어깨까지 뜨는 앞판·뒤판 (겨드랑이 위로 진동·어깨가 이어짐)
+  const toShoulder = (o: Owner) => o !== 'impliedYoke' && ['front', 'back'].includes(roles.get(o)!) && (D.tubes.get(o)?.length ?? 0) > D.layout.topY + 3;
   if (yokeIdx >= 0) {
     const y = panels[yokeIdx]!;
     const yb = ringEdge(y, bottomRing(y));
@@ -344,24 +359,107 @@ export function planCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): ClothP
       if (best && bd < 6) seams.push([q.gi, best.gi]);
     }
   } else if (!D.layout.isHat) {
-    // 잡아 줄 요크가 없으면 윗단을 그 자리에 고정 (옷걸이에 걸린 것처럼)
+    // 잡아 줄 요크가 없으면 윗단을 그 자리에 고정 (옷걸이에 걸린 것처럼).
+    // 어깨까지 뜨는 앞판·뒤판은 고정하지 않고 어깨선끼리 꿰매서(아래) 어깨에 걸리게
     panels.forEach((p, i) => {
-      if (isTopPiece(owners[i]!)) p.pin = [topRing(p)];
+      if (isTopPiece(owners[i]!) && !toShoulder(owners[i]!)) p.pin = [topRing(p)];
     });
   }
-  // 앞판·뒤판 옆선
+  // 앞판·뒤판 옆선. 어깨까지 뜨는 판은 겨드랑이 아래만 꿰매고(위는 팔이 나오는 진동), 윗단은 어깨선끼리 꿰맴.
+  // (진동까지 옆선을 꿰매면 좁아진 윗부분이 닫힌 통이 되어 어깨를 못 지나고 목으로 올라가며 옷 전체를 끌어 올렸음)
   const fi = owners.findIndex((o) => o !== 'impliedYoke' && roles.get(o) === 'front');
   const bi = owners.findIndex((o) => o !== 'impliedYoke' && roles.get(o) === 'back');
   if (fi >= 0 && bi >= 0) {
     const f = panels[fi]!;
     const b = panels[bi]!;
-    seams.push(...stitchEdges({ off: offsets[fi]!, ...colEdge(f, f.cols - 1) }, { off: offsets[bi]!, ...colEdge(b, 0) }, 4));
-    seams.push(...stitchEdges({ off: offsets[fi]!, ...colEdge(f, 0) }, { off: offsets[bi]!, ...colEdge(b, b.cols - 1) }, 4));
+    const shoulder = toShoulder(owners[fi]!) && toShoulder(owners[bi]!);
+    // 옆선은 겨드랑이(진동이 시작하는 단)까지만: 그 위 진동 가장자리는 앞판은 소매 앞쪽, 뒤판은 뒤쪽으로 갈라짐
+    // (진동 가장자리까지 서로 꿰매면 소매 쪽 솔기와 반대로 당겨져 겨드랑이 아래 옆선이 벌어졌음)
+    const below = (e: { pts: Vec3[]; idx: number[] }) => {
+      if (!shoulder) return e;
+      const keep = e.pts.map((p, i) => i).filter((i) => e.pts[i]![1] <= D.layout.topY + 0.01);
+      return { pts: keep.map((i) => e.pts[i]!), idx: keep.map((i) => e.idx[i]!) };
+    };
+    seams.push(...stitchEdges({ off: offsets[fi]!, ...below(colEdge(f, f.cols - 1)) }, { off: offsets[bi]!, ...below(colEdge(b, 0)) }, 4));
+    seams.push(...stitchEdges({ off: offsets[fi]!, ...below(colEdge(f, 0)) }, { off: offsets[bi]!, ...below(colEdge(b, b.cols - 1)) }, 4));
+    if (shoulder) {
+      // 어깨선: 앞판·뒤판 맨 윗단은 어깨 위에서 같은 선에 놓여서(drape의 overShoulders) 겹치는 곳끼리 꿰맴.
+      // 목둘레(앞목·뒷목)는 서로 떨어져 있어 꿰매지 않음 → 목 구멍
+      // 목 파임 구멍 자리(목선에 모아 둔 입자)는 빼고: 같이 꿰매면 앞목 모서리가 뒷목 쪽으로 당겨져 매듭처럼 꼬였음
+      const cloth = (p: ClothPanel) => {
+        const e = ringEdge(p, topRing(p));
+        const keep = e.idx.map((_, i) => i).filter((i) => !p.hole?.[e.idx[i]!]);
+        return { pts: keep.map((i) => e.pts[i]!), idx: keep.map((i) => e.idx[i]!) };
+      };
+      seams.push(...stitchEdges({ off: offsets[fi]!, ...cloth(f) }, { off: offsets[bi]!, ...cloth(b) }, 1.6));
+      // 소매 달기: 진동 가장자리(겨드랑이 → 어깨 끝)를 소매 윗단 고리의 앞쪽 반(뒤판은 뒤쪽 반)에 차례대로 꿰맴
+      // (왼쪽: 앞판 0열·뒤판 마지막 열, 오른쪽: 반대). 출발 모양에서 진동 가장자리가 고리를 따라 놓여 있음(drape).
+      // 팔이 몸 옆에 내려와 겨드랑이 아래 옆선과 겹치는데, 소매가 진동을 잡지 않으면 팔 관에 밀린 옆선을 따라 옷이 타고 올라갔음
+      // 진동 가장자리: 옆선의 맨 위 입자(겨드랑이)부터 어깨 끝까지
+      const armhole = (p: ClothPanel, col: number) => {
+        const e = colEdge(p, col);
+        const up = topRing(p) === p.rings - 1;
+        const order = e.pts.map((_, i) => (up ? i : e.pts.length - 1 - i));
+        let from = 0;
+        order.forEach((i, s) => {
+          if (e.pts[i]![1] <= D.layout.topY + 0.01) from = s;
+        });
+        return order.slice(from).map((i) => e.idx[i]!);
+      };
+      for (const [role, fc, bc] of [
+        ['sleeveL', 0, b.cols - 1],
+        ['sleeveR', f.cols - 1, 0],
+      ] as const) {
+        const si = owners.findIndex((o) => o !== 'impliedYoke' && roles.get(o) === role);
+        if (si < 0) continue;
+        const sp = panels[si]!;
+        const ring = ringEdge(sp, topRing(sp));
+        if (!D.layout.drop) {
+          // 진동 줄임이 있는 옷(셋인 소매): 진동 가장자리가 소매 고리와 떨어져 있어 가까운 곳끼리만 꿰맴
+          const near = (p: ClothPanel, col: number) => {
+            const e = colEdge(p, col);
+            const keep = e.pts.map((_, i) => i).filter((i) => e.pts[i]![1] >= D.layout.topY - 1);
+            return { pts: keep.map((i) => e.pts[i]!), idx: keep.map((i) => e.idx[i]!) };
+          };
+          seams.push(...stitchEdges({ off: offsets[fi]!, ...near(f, fc) }, { off: offsets[si]!, ...ring }, 6));
+          seams.push(...stitchEdges({ off: offsets[bi]!, ...near(b, bc) }, { off: offsets[si]!, ...ring }, 6));
+          continue;
+        }
+        const C = ring.pts.length;
+        let jb = 0;
+        ring.pts.forEach((q, j) => {
+          if (q[1] < ring.pts[jb]![1]) jb = j;
+        });
+        const at = (j: number) => ((j % C) + C) % C;
+        const fwd = ring.pts[at(jb + (C >> 2))]![2] >= ring.pts[at(jb - (C >> 2))]![2] ? 1 : -1;
+        const half = C >> 1;
+        for (const [pi, col, dir] of [
+          [fi, fc, fwd],
+          [bi, bc, -fwd],
+        ] as const) {
+          const edge = armhole(panels[pi]!, col);
+          const n = edge.length;
+          if (n < 2) continue;
+          const seen = new Set<string>();
+          const sew = (i: number, q: number) => {
+            const key = `${i}:${q}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+            seams.push([offsets[pi]! + edge[i]!, offsets[si]! + ring.idx[at(jb + dir * q)]!]);
+          };
+          for (let i = 0; i < n; i++) sew(i, Math.round((i / (n - 1)) * half));
+          for (let q = 0; q <= half; q++) sew(Math.round((q / half) * (n - 1)), q);
+        }
+      }
+    }
   }
-  const cols = bodyColliders(body, D.layout.isHat);
+  // 어깨까지 뜨는 앞판·뒤판은 팔과 부딪히지 않음: 몸 옆에 내린 팔이 겨드랑이 아래 옆선 자리와 겹쳐서(옷 가슴 여유만큼),
+  // 팔에 밀린 옆선이 팔 바깥으로 빠져나가 팔을 타고 올라가며 옷 전체를 끌어 올렸음. 실제로도 팔이 옷 옆을 몸에 눌러요
+  const armSkip = fi >= 0 && bi >= 0 && toShoulder(owners[fi]!) && toShoulder(owners[bi]!) ? [fi, bi] : [];
+  const cols = bodyColliders(body, D.layout.isHat, armSkip);
   // 몸이 옷보다 나온 곳(가슴·어깨·엉덩이)은 출발 모양을 몸 밖으로 밀어 둠
   separate(panels, cols);
-  return { key: shapeKey(pieces, kind), input: { panels, seams, colliders: cols, seed: 11 }, owners, rows };
+  return { key: shapeKey(pieces), input: { panels, seams, colliders: cols, seed: 11 }, owners, rows };
 }
 
 /* ───────── 결과를 면으로 ───────── */
@@ -438,30 +536,35 @@ export function gridSheet(panel: ClothPanel, pos: Float32Array, ao: Float32Array
   return sheet;
 }
 
-/** 아무 면에나 그늘 붙이기 (마네킹처럼 시뮬레이션하지 않은 면) */
-export function withOcclusion(sheet: Sheet, occ: Occupancy): Sheet {
-  return {
-    ...sheet,
-    ao(u, k) {
-      const p = sheet.at(u, k);
-      const e = 1e-3;
-      const a = sheet.at(sheet.closed ? u - e : Math.max(0, u - e), k);
-      const b = sheet.at(sheet.closed ? u + e : Math.min(1, u + e), k);
-      const c = sheet.at(u, Math.max(0, k - 0.05));
-      const d = sheet.at(u, Math.min(sheet.rows, k + 0.05));
-      let n = cross(sub(b, a), sub(d, c));
-      const l = Math.hypot(n[0], n[1], n[2]) || 1;
-      n = [n[0] / l, n[1] / l, n[2] / l];
-      if (dot(n, sub(p, sheet.inside(u, k))) < 0) n = [-n[0], -n[1], -n[2]];
-      // 마네킹은 자기 몸(팔·몸통 사이)에만 가림: 반투명한 옷 아래가 얼룩져 보이지 않게
-      return 0.35 + 0.65 * occlusionAt(occ, p, n, 12, OCC_FORM);
-    },
-  };
+/** 시뮬레이션 결과를 입힌 모양에 반영 (조각 면을 늘어뜨린 면으로 바꿈) */
+/**
+ * 목 파임 구멍 자리(넓이 없이 목선에 모아 둔 입자)를 시뮬레이션 뒤에 다시 한 점으로 모음: 열마다 맨 위 천 입자
+ * 자리로 (작은 흔들림이 구겨진 띠처럼 보이지 않게)
+ */
+function collapseHole(panel: ClothPanel, pos: Float32Array): Float32Array {
+  const H = panel.hole;
+  if (!H) return pos;
+  const C = panel.cols;
+  const K = panel.rings;
+  const up = topRing(panel) === K - 1;
+  const out = pos.slice();
+  for (let j = 0; j < C; j++) {
+    let last = -1;
+    for (let s = 0; s < K; s++) {
+      const i = up ? s : K - 1 - s;
+      if (!H[i * C + j]) {
+        last = i;
+        continue;
+      }
+      if (last < 0) last = i;
+      out.copyWithin((i * C + j) * 3, (last * C + j) * 3, (last * C + j) * 3 + 3);
+    }
+  }
+  return out;
 }
 
-/** 시뮬레이션 결과를 입힌 모양에 반영 (조각 면을 늘어뜨린 면으로 바꿈) */
-export function applyCloth(pieces: ArtPiece[], kind: BodyKind, plan: ClothPlan, out: ClothOutput): Draped {
-  const D = drapeFor(pieces, kind);
+export function applyCloth(pieces: ArtPiece[], plan: ClothPlan, out: ClothOutput): Draped {
+  const D = drapeFor(pieces);
   const byId = new Map(pieces.map((p) => [p.piece.id, p]));
   plan.owners.forEach((o, i) => {
     const panel = plan.input.panels[i]!;
@@ -472,7 +575,7 @@ export function applyCloth(pieces: ArtPiece[], kind: BodyKind, plan: ClothPlan, 
     const piece = byId.get(o.piece.id);
     const old = piece ? D.sheets.get(piece) : undefined;
     if (!piece || !old) return;
-    D.sheets.set(piece, gridSheet(panel, out.pos[i]!, out.ao[i]!, plan.rows[i]!, old.segs));
+    D.sheets.set(piece, gridSheet(panel, collapseHole(panel, out.pos[i]!), out.ao[i]!, plan.rows[i]!, old.segs));
   });
   D.occ = out.occ;
   return D;
@@ -515,22 +618,22 @@ function run(input: ClothInput): Promise<ClothOutput> {
 }
 
 /** 이미 늘어뜨린 모양이 있으면 그것으로 입힌 모양 (없으면 null) */
-export function clothDraped(pieces: ArtPiece[], kind: BodyKind = 'female'): Draped | null {
-  const hit = done.get(shapeKey(pieces, kind));
-  return hit ? applyCloth(pieces, kind, hit.plan, hit.out) : null;
+export function clothDraped(pieces: ArtPiece[]): Draped | null {
+  const hit = done.get(shapeKey(pieces));
+  return hit ? applyCloth(pieces, hit.plan, hit.out) : null;
 }
 
 /** 계산 방식이 바뀌면 올려서 예전에 저장한 모양을 쓰지 않게 */
-const CLOTH_VERSION = 14;
+const CLOTH_VERSION = 27;
 
 /** 늘어뜨린 모양을 계산해 둠 (이미 했거나 하는 중이면 그대로). 한 번 계산한 모양은 기기에 저장 */
-export function ensureCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): Promise<boolean> {
-  const key = shapeKey(pieces, kind);
+export function ensureCloth(pieces: ArtPiece[]): Promise<boolean> {
+  const key = shapeKey(pieces);
   if (done.has(key)) return Promise.resolve(!!done.get(key));
   let job = pending.get(key);
   if (!job) {
     job = (async (): Promise<Done | null> => {
-      const plan = planCloth(pieces, kind);
+      const plan = planCloth(pieces);
       if (!plan) return null;
       const store = `${CLOTH_VERSION}|${key}`;
       const saved = await loadCloth(store);

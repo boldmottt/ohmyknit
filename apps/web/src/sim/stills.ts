@@ -1,14 +1,13 @@
 import * as THREE from 'three';
 import type { Palette } from '@knitcloset/knit-render';
 import type { ArtPiece } from '../closet/assembledArt';
-import type { BodyKind } from './body';
 import { ensureCloth } from './drapeSim';
-import { buildEmptyForm, buildModel, frameCamera, makeStage, TexCache } from './scene';
+import { buildModel, frameCamera, makeStage, TexCache } from './scene';
 
 /**
  * 옷장에 걸 3D 정지 그림. 렌더러 하나를 돌려 쓰며 옷마다 한 장씩 찍어요 (WebGL 창을 여러 개 만들지 않게).
- * 같은 진행 상태·같은 몸이면 다시 찍지 않습니다. WebGL이 없으면 null → 2D 그림을 씀.
- * 머리부터 옷 밑단 조금 아래까지 담고, 다리·받침은 잘려도 돼요 (옷장에서 아래가 흐려짐).
+ * 같은 진행 상태면 다시 찍지 않습니다. WebGL이 없으면 null → 2D 그림을 씀.
+ * 옷만 담아요 (사람 마네킹 없이 옷 결과물만). 작은 옷(모자·아이 옷)은 실제 크기 비율로 작게.
  */
 export const STILL_W = 560;
 export const STILL_H = 500;
@@ -34,8 +33,8 @@ function getRig(): Rig | null {
   return rig;
 }
 
-export function stillKey(id: string, pieces: ArtPiece[], palette: Palette, kind: BodyKind = 'female') {
-  return `${kind}|${id}|${palette.map((c) => c.hex).join('')}|${pieces.map((p) => `${p.piece.id}:${p.piece.rows.length}:${p.completedRows}.${p.currentStitch ?? 0}:${p.gauge.st}x${p.gauge.row}`).join(',')}`;
+export function stillKey(id: string, pieces: ArtPiece[], palette: Palette) {
+  return `ghost|${id}|${palette.map((c) => c.hex).join('')}|${pieces.map((p) => `${p.piece.id}:${p.piece.rows.length}:${p.completedRows}.${p.currentStitch ?? 0}:${p.gauge.st}x${p.gauge.row}`).join(',')}`;
 }
 
 export function cachedStill(key: string) {
@@ -46,7 +45,7 @@ function shoot(r: Rig, group: THREE.Object3D, focus: THREE.Box3, key: string): s
   r.stage.scene.add(group);
   try {
     r.stage.fit(new THREE.Box3().setFromObject(group));
-    frameCamera(r.camera, focus, 0.42, 0.08, 1.0, 86);
+    frameCamera(r.camera, focus, 0.42, 0.08, 1.0, 72);
     r.renderer.render(r.stage.scene, r.camera);
     const url = r.renderer.domElement.toDataURL('image/webp', 0.9);
     if (done.size > 60) done.clear();
@@ -58,7 +57,7 @@ function shoot(r: Rig, group: THREE.Object3D, focus: THREE.Box3, key: string): s
 }
 
 /** 한 번에 한 장씩 차례로 찍음 */
-export function renderStill(key: string, pieces: ArtPiece[], palette: Palette, kind: BodyKind = 'female'): Promise<string | null> {
+export function renderStill(key: string, pieces: ArtPiece[], palette: Palette): Promise<string | null> {
   const hit = done.get(key);
   if (hit) return Promise.resolve(hit);
   const job = queue.then(async () => {
@@ -66,30 +65,14 @@ export function renderStill(key: string, pieces: ArtPiece[], palette: Palette, k
     const r = getRig();
     if (!r) return null;
     // 천이 다 늘어진 모양으로 찍음 (계산은 워커에서, 한 번 하면 기억)
-    await ensureCloth(pieces, kind);
-    const model = buildModel(pieces, palette, r.tex, { mannequin: true, body: kind });
+    await ensureCloth(pieces);
+    const model = buildModel(pieces, palette, r.tex, {});
     if (!model) return null;
     try {
       return shoot(r, model.group, model.focus, key);
     } finally {
       model.dispose();
     }
-  });
-  queue = job.catch(() => null);
-  return job.catch(() => null);
-}
-
-/** 새 작품 자리: 아무것도 안 입은 마네킹 한 장 */
-export function renderEmptyStill(kind: BodyKind = 'female'): Promise<string | null> {
-  const key = `empty-form|${kind}`;
-  const hit = done.get(key);
-  if (hit) return Promise.resolve(hit);
-  const job = queue.then(async () => {
-    const r = getRig();
-    if (!r) return null;
-    // 마네킹 도형은 캐시가 갖고 있어서 여기서 버리지 않음
-    const { group, focus } = buildEmptyForm(kind);
-    return shoot(r, group, focus, key);
   });
   queue = job.catch(() => null);
   return job.catch(() => null);

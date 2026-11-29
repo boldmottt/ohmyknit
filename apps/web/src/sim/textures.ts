@@ -42,8 +42,16 @@ function writeRow(rowData: Uint8Array<ArrayBuffer>, index: number, stitches: num
   rowData.set([stitches & 255, (stitches >> 8) & 255, tech, 255], index * 4);
 }
 
-export function pieceMaps(piece: ConvertedPiece, palette: Palette): KnitMaps {
+/**
+ * 조각의 실 색·단마다 콧수 텍스처.
+ * neckRow: 어깨까지 뜨는 앞판·뒤판의 목 파임이 시작하는 단 경계. 목 쪽 단(아래에서 뜨면 그 뒤, 어깨부터 뜨면 그 앞)은 목 파임 전 콧수만큼
+ * 칸을 두고 가운데(목에서 막은·줄인 코 자리)를 비움 — 3D에서는 그 자리가 목선에 모여 있어서, 어깨 쪽 코가 원래 너비로 보임
+ */
+export function pieceMaps(piece: ConvertedPiece, palette: Palette, neckRow?: number): KnitMaps {
+  const down = piece.direction === 'top_down';
   const key = JSON.stringify([
+    neckRow ?? -1,
+    down,
     piece.id,
     piece.rows.length,
     piece.castOn.value,
@@ -54,7 +62,8 @@ export function pieceMaps(piece: ConvertedPiece, palette: Palette): KnitMaps {
   const hit = cache.get(key);
   if (hit) return hit;
   const R = piece.rows.length;
-  const maxN = Math.max(1, ...piece.rows.map((r) => r.stitchesWorked));
+  const w0 = neckRow !== undefined && neckRow > 0 && neckRow <= R ? piece.rows[neckRow - 1]!.stitchCount : 0;
+  const maxN = Math.max(1, w0, ...piece.rows.map((r) => r.stitchesWorked));
   const { width, height, cellH } = gridSize(maxN, R);
   const color = canvas(width, height);
   const ctx = color.getContext('2d')!;
@@ -63,12 +72,19 @@ export function pieceMaps(piece: ConvertedPiece, palette: Palette): KnitMaps {
   ctx.fillRect(0, 0, width, height);
   const rowData = new Uint8Array(R * 4);
   piece.rows.forEach((row, i) => {
-    const n = Math.max(1, row.stitchesWorked);
+    const live = Math.max(1, row.stitchesWorked);
+    // 목 파임 뒤의 단: 왼쪽 어깨 코 | 구멍 | 오른쪽 어깨 코
+    // 아래에서 뜨면 목 파임 경계 뒤의 단, 어깨부터 뜨면 그 앞의 단 (양쪽 어깨 + 목 가운데 감아코 전)
+    const past = neckRow !== undefined && (down ? i < neckRow : i > neckRow - 1);
+    const gap = past && w0 > live ? w0 - live : 0;
+    const left = Math.ceil(live / 2);
+    const n = live + gap;
     const w = width / n;
     const y = (R - 1 - i) * cellH;
     for (let c = 0; c < n; c++) {
-      const s = stitchAt(piece, row, c);
-      ctx.fillStyle = stitchColor(pal[s.color] ?? pal[0]!, row.row, c);
+      const sc = c < left ? c : c < left + gap ? left - 1 : c - gap;
+      const s = stitchAt(piece, row, sc);
+      ctx.fillStyle = stitchColor(pal[s.color] ?? pal[0]!, row.row, sc);
       ctx.fillRect(c * w, y, w + 0.5, cellH);
     }
     const a = stitchAt(piece, row, 0).kind;

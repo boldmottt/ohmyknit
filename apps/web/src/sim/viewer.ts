@@ -67,13 +67,12 @@ export class Viewer {
 
   set(pieces: ArtPiece[], palette: Palette, opts: ModelOptions) {
     this.last = { pieces, palette, opts };
-    const kind = opts.body ?? 'female';
     // 천 시뮬레이션이 아직이면 지금 모양으로 먼저 보여 주고, 끝나면 늘어뜨린 모양으로 바꿈
-    if (!clothDraped(pieces, kind)) {
-      const key = shapeKey(pieces, kind);
+    if (!clothDraped(pieces)) {
+      const key = shapeKey(pieces);
       this.onSettling?.(true);
-      void ensureCloth(pieces, kind).then(() => {
-        if (!this.last || shapeKey(this.last.pieces, this.last.opts.body ?? 'female') !== key || this.disposed) return;
+      void ensureCloth(pieces).then(() => {
+        if (!this.last || shapeKey(this.last.pieces) !== key || this.disposed) return;
         this.onSettling?.(false);
         this.set(this.last.pieces, this.last.palette, this.last.opts);
       });
@@ -86,12 +85,12 @@ export class Viewer {
     this.model = next;
     if (!next) return;
     this.stage.scene.add(next.group);
-    // 다른 옷(조각 구성·크기)이나 다른 몸이면 카메라를 다시 맞춤. +1만 했으면 보던 각도 그대로
-    const key = JSON.stringify([pieces.map((p) => [p.piece.id, p.piece.rows.length, p.gauge.st, p.gauge.row]), kind]);
+    // 다른 옷(조각 구성·크기)이면 카메라를 다시 맞춤. +1만 했으면 보던 각도 그대로
+    const key = JSON.stringify(pieces.map((p) => [p.piece.id, p.piece.rows.length, p.gauge.st, p.gauge.row]));
     this.stage.fit(new THREE.Box3().setFromObject(next.group));
     if (key !== this.shapeKey) {
       this.shapeKey = key;
-      // 옷과 머리를 담고 (다리·받침은 아래로 빠져도 됨), 뒤로 물러나면 전신이 보임
+      // 옷을 담음
       const { center } = frameCamera(this.camera, next.focus, 0.5, 0.12, 1.02);
       this.controls.target.copy(center);
       const d = this.camera.position.distanceTo(center);

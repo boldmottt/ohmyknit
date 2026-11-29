@@ -1,7 +1,7 @@
 import type { Layout, Ring, Tube } from './shape';
 
 /**
- * 마네킹 모양 (three.js 없이 숫자만). 옷이 마네킹 위에 얹히도록 옷 쪽 계산(drape)에서도 씀.
+ * 옷 틀이 없을 때 쓰는 단순한 몸통 (three.js 없이 숫자만). 옷이 그 위에 얹히도록 옷 쪽 계산(drape)에서 씀.
  */
 
 /** 키프레임 사이를 부드럽게 (Catmull-Rom) 채운 고리들 */
@@ -24,7 +24,7 @@ export function smoothKeys(keys: Ring[], steps = 6): Ring[] {
   return out;
 }
 
-/** 옷 조각의 높이 y에서의 가로·세로 반지름 (마네킹이 옷 밖으로 나오지 않게) */
+/** 옷 조각의 높이 y에서의 가로·세로 반지름 (몸통이 옷 밖으로 나오지 않게) */
 export function radiusAt(tube: Tube, y: number): [number, number] | null {
   const rs = tube.rings;
   let best: Ring | null = null;
