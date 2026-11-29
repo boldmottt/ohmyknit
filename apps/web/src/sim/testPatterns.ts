@@ -99,3 +99,85 @@ export const FLAT_PATTERN: PatternInput = {
     },
   ],
 };
+
+/**
+ * 테스트용 도안: 기본 맨투맨 (드롭숄더). 앞판·뒤판을 진동 줄임 없이 어깨까지 곧게 뜨고(앞목 코막음·줄임,
+ * 뒷목 코막음·줄임), 소매는 소맷부리에서 늘려 윗단을 판 옆 가장자리에 그대로 꿰매요. 목 고무단은 3D에 안 붙는 조각.
+ * 22코·30단 게이지, 가슴 100cm, 총장 약 62cm.
+ */
+export const MTM_PATTERN: PatternInput = {
+  title: '기본 맨투맨',
+  designer: '테스트',
+  gauge: { st: 22, row: 30, needleMm: 4.5, technique: 'stockinette' },
+  palette: [{ name: '멜란지 그레이', hex: '#8E9096' }],
+  sizes: [{ label: 'M', finished: { 가슴둘레: 100, 총장: 62, 소매길이: 52 } }],
+  pieces: [
+    {
+      id: 'front',
+      name: '앞판',
+      construction: 'flat',
+      direction: 'bottom_up',
+      castOn: 110,
+      sections: [
+        { name: '밑단 고무단', technique: 'ribbing', rows: 18, instruction: '2코 고무뜨기' },
+        { name: '몸통', technique: 'stockinette', rows: 147, instruction: '겉뜨기' },
+        {
+          name: '앞목',
+          technique: 'stockinette',
+          rows: 21,
+          instruction: '겉뜨기',
+          events: [{ kind: 'bindoff', atRow: 1, stitches: 16, text: '앞목 가운데 코막음' }],
+          shaping: [
+            { kind: 'dec', everyRows: 1, times: 4, stitchesPerEvent: 2, position: '목 양쪽', afterRows: 1 },
+            { kind: 'dec', everyRows: 2, times: 3, stitchesPerEvent: 2, position: '목 양쪽', afterRows: 6 },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'back',
+      name: '뒤판',
+      construction: 'flat',
+      direction: 'bottom_up',
+      castOn: 110,
+      sections: [
+        { name: '밑단 고무단', technique: 'ribbing', rows: 18, instruction: '2코 고무뜨기' },
+        { name: '몸통', technique: 'stockinette', rows: 162, instruction: '겉뜨기' },
+        {
+          name: '뒷목',
+          technique: 'stockinette',
+          rows: 6,
+          instruction: '겉뜨기',
+          events: [{ kind: 'bindoff', atRow: 1, stitches: 26, text: '뒷목 가운데 코막음' }],
+          shaping: [{ kind: 'dec', everyRows: 1, times: 2, stitchesPerEvent: 2, position: '목 양쪽', afterRows: 1 }],
+        },
+      ],
+    },
+    {
+      id: 'sleeve',
+      name: '소매',
+      construction: 'flat',
+      direction: 'bottom_up',
+      count: 2,
+      castOn: 48,
+      sections: [
+        { name: '소맷부리 고무단', technique: 'ribbing', rows: 18, instruction: '2코 고무뜨기' },
+        {
+          name: '소매 몸통',
+          technique: 'stockinette',
+          rows: 138,
+          instruction: '겉뜨기',
+          shaping: [{ kind: 'inc', everyRows: 6, times: 20, stitchesPerEvent: 2, position: '양끝', afterRows: 6 }],
+        },
+      ],
+    },
+    {
+      id: 'neck',
+      name: '목 고무단',
+      construction: 'round',
+      direction: 'bottom_up',
+      castOn: 96,
+      sections: [{ name: '목 고무단', technique: 'ribbing', rows: 10, instruction: '2코 고무뜨기 (목둘레에서 줍기)' }],
+    },
+  ],
+};

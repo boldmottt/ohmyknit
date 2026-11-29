@@ -29,6 +29,11 @@ export type ClothPanel = {
   restK: Float32Array;
   /** 움직이지 않게 잡아 둘 고리 */
   pin?: number[];
+  /**
+   * 목 파임 구멍 자리의 입자 (rings × cols, 1 = 구멍). 목선에 모아 둔 넓이 없는 자리라, 그 열의 맨 위 천 입자에
+   * 길이 0으로 붙어 따라다니기만 함 (가로·대각 거리가 없어 부풀거나 목선을 뻣뻣하게 붙잡지 않음)
+   */
+  hole?: Uint8Array;
   /** cross(du, dk)에 곱하면 바깥쪽 법선이 되는 부호 */
   orient: number;
 };
@@ -121,12 +126,18 @@ function buildConstraints(panels: ClothPanel[], offsets: number[], seams: Seam[]
   const Rs: number[] = [];
   const Al: number[] = [];
   const dist = (i: number, j: number) => Math.hypot(x[i * 3]! - x[j * 3]!, x[i * 3 + 1]! - x[j * 3 + 1]!, x[i * 3 + 2]! - x[j * 3 + 2]!);
+  const H = new Uint8Array(x.length / 3);
+  panels.forEach((p, pi) => {
+    if (p.hole) H.set(p.hole.subarray(0, p.rings * p.cols), offsets[pi]!);
+  });
   const add = (i: number, j: number, rest: number, alpha: number) => {
     A.push(i);
     B.push(j);
     Rs.push(rest);
     Al.push(alpha);
   };
+  // 목 파임 구멍 자리의 입자는 그 열의 맨 위 천 입자에 붙어 따라다니기만 함 (세로로 길이 0으로 묶고, 다른 거리는 없음)
+  const hole = (i: number, j: number) => H[i]! > 0 || H[j]! > 0;
   panels.forEach((p, pi) => {
     const off = offsets[pi]!;
     const C = p.cols;
@@ -134,14 +145,18 @@ function buildConstraints(panels: ClothPanel[], offsets: number[], seams: Seam[]
     const id = (i: number, j: number) => off + i * C + (p.closed ? ((j % C) + C) % C : j);
     const lastJ = p.closed ? C : C - 1;
     for (let i = 0; i < K; i++) {
-      for (let j = 0; j < lastJ; j++) add(id(i, j), id(i, j + 1), p.restU[i]! * (1 + jitter() * 0.02), P.stretchU);
+      for (let j = 0; j < lastJ; j++) {
+        const r = p.restU[i]! * (1 + jitter() * 0.02);
+        if (!hole(id(i, j), id(i, j + 1))) add(id(i, j), id(i, j + 1), r, P.stretchU);
+      }
     }
     for (let i = 0; i < K - 1; i++) {
       const ru = (p.restU[i]! + p.restU[i + 1]!) / 2;
       const rk = p.restK[i]!;
       const diag = Math.hypot(ru, rk);
-      for (let j = 0; j < C; j++) add(id(i, j), id(i + 1, j), rk, P.stretchK);
+      for (let j = 0; j < C; j++) add(id(i, j), id(i + 1, j), hole(id(i, j), id(i + 1, j)) ? 0 : rk, P.stretchK);
       for (let j = 0; j < lastJ; j++) {
+        if (hole(id(i, j), id(i + 1, j + 1)) || hole(id(i, j + 1), id(i + 1, j))) continue;
         add(id(i, j), id(i + 1, j + 1), diag, P.shear);
         add(id(i, j + 1), id(i + 1, j), diag, P.shear);
       }
@@ -151,14 +166,14 @@ function buildConstraints(panels: ClothPanel[], offsets: number[], seams: Seam[]
       for (let j = 0; j < (p.closed ? C : C - 2); j++) {
         const a = id(i, j);
         const b = id(i, j + 2);
-        add(a, b, Math.min(dist(a, b), p.restU[i]! * 2), P.bend);
+        if (!hole(a, b)) add(a, b, Math.min(dist(a, b), p.restU[i]! * 2), P.bend);
       }
     }
     for (let i = 0; i < K - 2; i++) {
       for (let j = 0; j < C; j++) {
         const a = id(i, j);
         const b = id(i + 2, j);
-        add(a, b, Math.min(dist(a, b), p.restK[i]! + p.restK[i + 1]!), P.bend);
+        if (!hole(a, b)) add(a, b, Math.min(dist(a, b), p.restK[i]! + p.restK[i + 1]!), P.bend);
       }
     }
   });

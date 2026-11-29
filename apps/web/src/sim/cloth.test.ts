@@ -3,7 +3,8 @@ import { convertPattern } from '@knitcloset/gauge-engine';
 import { parsePattern, SAMPLE_BEANIE, SAMPLE_PATTERN } from '@knitcloset/pattern-schema';
 import { simulate, type ClothPanel } from './cloth';
 import { gridSheet, planCloth, RIB_REST, shapeKey } from './drapeSim';
-import { FLAT_PATTERN } from './testPatterns';
+import { layoutOf } from './shape';
+import { FLAT_PATTERN, MTM_PATTERN } from './testPatterns';
 
 const ringY = (pos: Float32Array, p: ClothPanel, i: number) => {
   let s = 0;
@@ -87,12 +88,60 @@ describe('천 시뮬레이션', () => {
     expect(out.ok).toBe(true);
     for (const i of [front, back]) {
       const p = plan.input.panels[i]!;
-      // 밑단은 거의 제자리 (전에는 팔에 밀린 옆선을 따라 20cm 넘게 말려 올라가 옷이 목에 뭉쳤음)
-      expect(ringY(out.pos[i]!, p, 0) - ringY(p.pos, p, 0)).toBeLessThan(5);
+      // 밑단은 목으로 말려 올라가지 않음 (전에는 팔에 밀린 옆선을 따라 20cm 넘게 말려 올라가 옷이 목에 뭉쳤음).
+      // 이 도안은 진동이 짧아(15cm) 어깨에 걸면 겨드랑이 아래 몸판이 조금 올라가는 게 맞음 → 겨드랑이보다 10cm 넘게 아래
+      expect(ringY(out.pos[i]!, p, 0) - ringY(p.pos, p, 0)).toBeLessThan(12);
+      expect(ringY(out.pos[i]!, p, 0)).toBeLessThan(layoutOf(pieces).topY - 10);
       // 어깨선도 흘러내리지 않음
       expect(Math.abs(ringY(out.pos[i]!, p, p.rings - 1) - ringY(p.pos, p, p.rings - 1))).toBeLessThan(5);
     }
   });
+
+  it.each(['female', 'male'] as const)('맨투맨 (드롭숄더, %s): 소매가 진동에 틈 없이 붙고, 어깨에 걸려 제자리, 앞목은 파임', (kind) => {
+    const g = { st: 22, row: 30 };
+    const conv = convertPattern(parsePattern(MTM_PATTERN), { size: 'M', myGauge: g });
+    const pieces = conv.pieces.map((piece) => ({ piece, completedRows: 0, gauge: g }));
+    const plan = planCloth(pieces, kind)!;
+    const id = (s: string) => plan.input.panels.findIndex((p) => p.id === s);
+    const front = id('front');
+    const back = id('back');
+    // 앞판·뒤판의 목 파임 구멍 자리 (목선에 모아 둠)
+    expect(plan.input.panels[front]!.hole?.some((v) => v > 0)).toBe(true);
+    const out = simulate({ ...plan.input, params: { frames: 60 } });
+    expect(out.ok).toBe(true);
+    const offs: number[] = [];
+    let n = 0;
+    for (const p of plan.input.panels) {
+      offs.push(n);
+      n += p.cols * p.rings;
+    }
+    const all = new Float32Array(n * 3);
+    out.pos.forEach((p, i) => all.set(p, offs[i]! * 3));
+    const gap = (a: number, b: number) => Math.hypot(all[a * 3]! - all[b * 3]!, all[a * 3 + 1]! - all[b * 3 + 1]!, all[a * 3 + 2]! - all[b * 3 + 2]!);
+    const sleeves = new Set(plan.input.panels.map((p, i) => (p.id.startsWith('sleeve') ? i : -1)).filter((i) => i >= 0));
+    const owner = (gi: number) => offs.findLastIndex((o) => o <= gi);
+    // 진동 솔기: 소매 윗단 고리 ↔ 앞판·뒤판 진동 가장자리, 시뮬레이션 뒤에도 거의 붙어 있음 (전에는 진동 위쪽이 6cm 넘게 벌어졌음)
+    const arm = plan.input.seams.filter(([a, b]) => sleeves.has(owner(a)) !== sleeves.has(owner(b)));
+    expect(arm.length).toBeGreaterThan(40);
+    expect(Math.max(...arm.map(([a, b]) => gap(a, b)))).toBeLessThan(2.5);
+    for (const i of [front, back]) {
+      const p = plan.input.panels[i]!;
+      // 출발 모양이 어깨에 맞아서(진동 깊이 = 소매 윗단 너비) 밑단·어깨선이 거의 제자리
+      expect(Math.abs(ringY(out.pos[i]!, p, 0) - ringY(p.pos, p, 0))).toBeLessThan(5);
+      expect(Math.abs(ringY(out.pos[i]!, p, p.rings - 1) - ringY(p.pos, p, p.rings - 1))).toBeLessThan(5);
+    }
+    // 앞목 가운데(맨 윗단 가운데 열은 구멍 → 그 열의 맨 위 천)가 목 옆 어깨선보다 4cm 넘게 아래
+    const f = plan.input.panels[front]!;
+    const topRow = f.rings - 1;
+    const col = (j: number) => {
+      let i = topRow;
+      while (i > 0 && f.hole![i * f.cols + j]) i--;
+      return out.pos[front]![(i * f.cols + j) * 3 + 1]!;
+    };
+    const mid = col(f.cols >> 1);
+    const side = Math.max(...Array.from({ length: f.cols }, (_, j) => (f.hole![topRow * f.cols + j] ? -Infinity : out.pos[front]![(topRow * f.cols + j) * 3 + 1]!)));
+    expect(side - mid).toBeGreaterThan(4);
+  }, 30000);
 
   it('비니는 머리에 씌운 채로 있음 (위로 빠지지 않음)', () => {
     const conv = convertPattern(parsePattern(SAMPLE_BEANIE), { size: '성인', myGauge: { st: 22, row: 30 } });

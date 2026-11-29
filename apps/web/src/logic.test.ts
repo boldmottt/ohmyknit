@@ -212,6 +212,8 @@ describe('패턴판 → 3D 조립 모양', () => {
     expect(L.topY).toBeGreaterThanOrEqual(front.rings[84]!.t);
     expect(L.topY).toBeLessThanOrEqual(front.rings[87]!.t);
     expect(front.length - L.topY).toBeGreaterThan(12);
+    // 진동 줄임이 있으니 드롭숄더가 아님 (진동 가장자리를 소매 고리에 감싸지 않음)
+    expect(L.drop).toBe(false);
     // 겨드랑이 높이의 가슴둘레 = 진동 전 앞판 + 뒤판 너비 (100코씩)
     const a = L.topRx;
     const b = L.topRz;
@@ -226,7 +228,7 @@ describe('패턴판 → 3D 조립 모양', () => {
     expect(top[1]!).toBeLessThan(L.topY + 8);
   });
 
-  it('겨드랑이 찾기: 요크 스웨터 몸판은 윗단, 진동 줄임 없는 앞판(드롭숄더)은 어깨선에서 진동 깊이만큼 아래, 천천히 좁아지는 몸판은 윗단', () => {
+  it('겨드랑이 찾기: 요크 스웨터 몸판은 윗단, 진동 줄임 없는 앞판(드롭숄더)은 어깨선에서 소매 윗단 너비만큼 아래(소매 없으면 가슴둘레의 15.5%), 천천히 좁아지는 몸판은 윗단', () => {
     const L = layoutOf(sweaterPieces);
     expect(L.topY).toBeCloseTo(L.tubes.get(sweaterPieces[0]!)!.length, 6);
     const g = { st: 22, row: 30 };
@@ -240,8 +242,13 @@ describe('패턴판 → 3D 조립 모양', () => {
     const ds = convertPattern({ ...base, pieces: straight }, { size: 'M', myGauge: g }).pieces.map((piece) => ({ piece, completedRows: 0, gauge: g }));
     const Ld = layoutOf(ds);
     const len = Ld.tubes.get(ds[0]!)!.length;
-    expect(len - Ld.topY).toBeGreaterThan(12.5);
-    expect(len - Ld.topY).toBeLessThan(15.5);
+    // 드롭숄더: 소매 윗단을 판 옆 가장자리에 그대로 꿰매니 진동 깊이 = 소매 윗단 너비 (반소매 윗단 74코 → 33.6cm의 반)
+    expect(Math.abs(len - Ld.topY - (74 / 22) * 10 / 2)).toBeLessThan(1);
+    expect(Ld.drop).toBe(true);
+    // 소매가 없으면(조끼) 가슴둘레의 15.5%
+    const Lv = layoutOf(ds.filter((p) => p.piece.id === 'front' || p.piece.id === 'back'));
+    expect(len - Lv.topY).toBeGreaterThan(12.5);
+    expect(len - Lv.topY).toBeLessThan(15.5);
     // 밑단에서 겨드랑이까지 천천히 좁아지는 원통 몸판 (A라인): 진동으로 잘못 보지 않음
     const aline = base.pieces
       .filter((p) => p.id === 'sleeve')

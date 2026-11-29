@@ -130,16 +130,23 @@ function ringAtT(rings: Ring[], t: number): Ring {
   return rs[rs.length - 1]!;
 }
 
+/** 고리 둘레 (타원, Ramanujan) */
+function ellipsePerimeter(r: Ring): number {
+  const a = r.rx;
+  const b = r.rz || r.rx * 0.76;
+  return Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)));
+}
+
 /**
  * 몸판의 겨드랑이 높이 (cm, 아래 끝에서).
  * - 진동 시작: 위로 가다가 너비가 4cm 안에 7% 넘게 줄고 다시 넓어지지 않는 곳 (진동 코막음·줄임,
  *   래글런 겨드랑이 코막음). 그런 곳이 여럿이면(목 파임, 페플럼 허리) 조각 아래 45%보다 위이고
  *   그 위로 진동 깊이만큼(조각의 20%, 길면 9cm) 이어지는 것 중 가장 낮은 것
- * - 진동 줄임 없이 어깨까지 곧게 뜨는 앞판·뒤판(드롭숄더)은 어깨선에서 보통 진동 깊이만큼 아래
- *   (가슴둘레의 15.5%: 가슴 91cm → 14cm)
+ * - 진동 줄임 없이 어깨까지 곧게 뜨는 앞판·뒤판(드롭숄더)은 어깨선에서 진동 깊이만큼 아래:
+ *   소매가 있으면 소매 윗단 너비(둘레의 반, 가슴둘레의 12~25%), 없으면 가슴둘레의 15.5% (가슴 91cm → 14cm)
  * - 그 밖(겨드랑이까지만 뜨는 요크 스웨터 몸판 등)은 윗단
  */
-export function underarmOf(tube: Tube, flatToShoulder = false): number {
+export function underarmOf(tube: Tube, flatToShoulder = false, sleeveTop = 0): number {
   const rs = [...tube.rings].sort((a, b) => a.t - b.t);
   const n = rs.length;
   const top = tube.length;
@@ -162,7 +169,9 @@ export function underarmOf(tube: Tube, flatToShoulder = false): number {
   const a = widest.rx;
   const b = widest.rz || widest.rx * 0.76;
   const chest = Math.PI * (3 * (a + b) - Math.sqrt((3 * a + b) * (a + 3 * b)));
-  return Math.max(top * 0.5, top - chest * 0.155);
+  // 소매가 있으면 소매 윗단을 펼친 너비(둘레의 반)가 진동 깊이 (드롭숄더는 소매 윗단을 판 옆 가장자리에 그대로 꿰맴)
+  const depth2 = sleeveTop > 0 ? Math.max(chest * 0.12, Math.min(chest * 0.25, sleeveTop / 2)) : chest * 0.155;
+  return Math.max(top * 0.5, top - depth2);
 }
 
 /**
@@ -208,6 +217,8 @@ export type Layout = {
   head: { rh: number; rv: number; rz: number; cy: number } | null;
   /** 어깨까지 뜨는 앞판·뒤판의 목 파임이 시작하는 단 경계 k (이 뒤의 단은 이 단 너비로 봄) */
   necks?: Map<ArtPiece, number>;
+  /** 진동 줄임 없이 어깨까지 곧게 뜨는 앞판·뒤판 (드롭숄더: 소매 윗단을 판 옆 가장자리에 그대로 꿰맴) */
+  drop?: boolean;
 };
 
 /**
@@ -262,13 +273,20 @@ export function layoutOf(pieces: ArtPiece[]): Layout {
   }
 
   let topY = 0;
+  let drop = false;
   let topRx = 8;
   let topRz = 6;
   if (body && !isHat) {
     const t = tubes.get(body)!;
     // 겨드랑이: 요크 스웨터처럼 겨드랑이까지만 뜨는 몸판은 윗단, 어깨까지 뜨는 앞판·뒤판은 진동이 시작하는 곳
     // (요크 조각이 따로 있으면 앞판·뒤판도 겨드랑이까지만 뜸)
-    topY = underarmOf(t, roles.get(body) === 'front' && !find('yoke'));
+    // 드롭숄더(진동 줄임 없음)는 소매 윗단 둘레의 반을 진동 깊이로
+    const sl = find('sleeveL') ?? find('sleeveR');
+    const slTube = sl ? tubes.get(sl) : undefined;
+    const sleeveTop = slTube ? ellipsePerimeter(slTube.rings.reduce((a, b) => (b.t > a.t ? b : a))) : 0;
+    const flatFront = roles.get(body) === 'front' && !find('yoke');
+    topY = underarmOf(t, flatFront, sleeveTop);
+    drop = flatFront && underarmOf(t) >= t.length - 1e-6 && topY < t.length - 1e-6;
     const top = ringAtT(t.rings, topY);
     topRx = top.rx;
     topRz = top.rz || top.rx * 0.76;
@@ -312,7 +330,7 @@ export function layoutOf(pieces: ArtPiece[]): Layout {
     place.set(s, { origin: [anchor[0] - dir[0]! * t.length, anchor[1] - dir[1]! * t.length, 0], tilt });
     if (!shoulder && side === 'sleeveR') shoulder = [-anchor[0], anchor[1], 0];
   }
-  return { roles, tubes, place, topY, topRx, topRz, shoulder, isHat, head, necks };
+  return { roles, tubes, place, topY, topRx, topRz, shoulder, isHat, head, necks, drop };
 }
 
 /**

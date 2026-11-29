@@ -45,7 +45,14 @@ export function drapeFor(pieces: ArtPiece[], kind: BodyKind, wrinkles = false): 
     sleeveZ: sleeveOffsetZ(kind),
     body: (L, tubes, axes) => {
       const b = bodyOf(kind, L, tubes, axes);
-      return b?.torso ? { reach: (theta, y) => loftReach(b.torso!, theta, y), neck: b.neck } : null;
+      if (!b?.torso) return null;
+      const T = b.torso;
+      // 목 밑동 높이의 몸통 단면 가운데 (앞뒤) — 어깨까지 뜨는 앞판·뒤판의 목둘레를 그 둘레에 얹음
+      let i = 0;
+      T.y.forEach((y, j) => {
+        if (Math.abs(y - b.neck.y) < Math.abs(T.y[i]! - b.neck.y)) i = j;
+      });
+      return { reach: (theta, y) => loftReach(T, theta, y), neck: { ...b.neck, cz: T.cz[i] ?? 0 } };
     },
   });
 }
@@ -131,7 +138,12 @@ function sampleSheet(id: string, sheet: Sheet, o: SampleOpts): ClothPanel {
   const jm = Math.floor(cols / 4);
   const n = cross(sub(P(im, Math.min(cols - 1, jm + 1)), P(im, Math.max(0, jm - 1))), sub(P(Math.min(rings - 1, im + 1), jm), P(Math.max(0, im - 1), jm)));
   const orient = dot(n, sub(P(im, jm), sheet.inside(uOf(jm), kOf(im)))) < 0 ? -1 : 1;
-  return { id, closed: sheet.closed, cols, rings, pos, restU, restK, orient };
+  let hole: Uint8Array | undefined;
+  if (sheet.hole) {
+    hole = new Uint8Array(rings * cols);
+    for (let i = 0; i < rings; i++) for (let j = 0; j < cols; j++) hole[i * cols + j] = sheet.hole(uOf(j), kOf(i)) ? 1 : 0;
+  }
+  return { id, closed: sheet.closed, cols, rings, pos, restU, restK, orient, hole };
 }
 
 /** 고리 i의 평균 높이 */
@@ -273,7 +285,8 @@ export function planCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): ClothP
     const role = roles.get(p)!;
     if (role === 'extra' || sheet.rows === 0) continue;
     const neck = D.layout.necks?.get(p);
-    // 목 파임 뒤의 단은 그 전 너비 (목에서 막은 코는 구멍)
+    // 목 파임 뒤의 단은 그 전 너비 (목에서 막은 코는 구멍: 어깨 위로 넘어간 판은 그 자리를 목선에 모아 두고
+    // 시뮬레이션도 그 자리는 처음 모양 그대로 — sheet.hole)
     const widthRow = (k: number) => (neck === undefined ? k : p.piece.direction === 'top_down' ? Math.max(k, neck) : Math.min(k, neck));
     const panel = sampleSheet(p.piece.id, sheet, {
       width: (k) => patternWidth(p, widthRow(k)),
@@ -351,12 +364,12 @@ export function planCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): ClothP
     }
   } else if (!D.layout.isHat) {
     // 잡아 줄 요크가 없으면 윗단을 그 자리에 고정 (옷걸이에 걸린 것처럼).
-    // 어깨까지 뜨는 앞판·뒤판은 고정하지 않고 어깨 끝끼리 꿰매서(아래) 어깨에 걸리게
+    // 어깨까지 뜨는 앞판·뒤판은 고정하지 않고 어깨선끼리 꿰매서(아래) 어깨에 걸리게
     panels.forEach((p, i) => {
       if (isTopPiece(owners[i]!) && !toShoulder(owners[i]!)) p.pin = [topRing(p)];
     });
   }
-  // 앞판·뒤판 옆선. 어깨까지 뜨는 판은 겨드랑이 아래만 꿰매고(위는 팔이 나오는 진동), 윗단은 어깨 끝(바깥 3cm)끼리 꿰맴.
+  // 앞판·뒤판 옆선. 어깨까지 뜨는 판은 겨드랑이 아래만 꿰매고(위는 팔이 나오는 진동), 윗단은 어깨선끼리 꿰맴.
   // (진동까지 옆선을 꿰매면 좁아진 윗부분이 닫힌 통이 되어 어깨를 못 지나고 목으로 올라가며 옷 전체를 끌어 올렸음)
   const fi = owners.findIndex((o) => o !== 'impliedYoke' && roles.get(o) === 'front');
   const bi = owners.findIndex((o) => o !== 'impliedYoke' && roles.get(o) === 'back');
@@ -364,30 +377,32 @@ export function planCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): ClothP
     const f = panels[fi]!;
     const b = panels[bi]!;
     const shoulder = toShoulder(owners[fi]!) && toShoulder(owners[bi]!);
+    // 옆선은 겨드랑이(진동이 시작하는 단)까지만: 그 위 진동 가장자리는 앞판은 소매 앞쪽, 뒤판은 뒤쪽으로 갈라짐
+    // (진동 가장자리까지 서로 꿰매면 소매 쪽 솔기와 반대로 당겨져 겨드랑이 아래 옆선이 벌어졌음)
     const below = (e: { pts: Vec3[]; idx: number[] }) => {
       if (!shoulder) return e;
-      const keep = e.pts.map((p, i) => i).filter((i) => e.pts[i]![1] <= D.layout.topY + 0.5);
+      const keep = e.pts.map((p, i) => i).filter((i) => e.pts[i]![1] <= D.layout.topY + 0.01);
       return { pts: keep.map((i) => e.pts[i]!), idx: keep.map((i) => e.idx[i]!) };
     };
     seams.push(...stitchEdges({ off: offsets[fi]!, ...below(colEdge(f, f.cols - 1)) }, { off: offsets[bi]!, ...below(colEdge(b, 0)) }, 4));
     seams.push(...stitchEdges({ off: offsets[fi]!, ...below(colEdge(f, 0)) }, { off: offsets[bi]!, ...below(colEdge(b, b.cols - 1)) }, 4));
     if (shoulder) {
-      // 윗단 바깥 끝: 앞판 0열(왼쪽) ↔ 뒤판 마지막 열(왼쪽), 앞판 마지막 열(오른쪽) ↔ 뒤판 0열(오른쪽)
-      const ends = (p: ClothPanel, fromStart: boolean) => {
-        const ring = topRing(p);
-        const e = ringEdge(p, ring);
-        const m = Math.max(2, Math.round(3 / Math.max(0.1, p.restU[ring]!)) + 1);
-        const pick = fromStart ? e.idx.slice(0, m) : e.idx.slice(-m);
-        const pts = fromStart ? e.pts.slice(0, m) : e.pts.slice(-m);
-        return { pts, idx: pick };
-      };
-      seams.push(...stitchEdges({ off: offsets[fi]!, ...ends(f, true) }, { off: offsets[bi]!, ...ends(b, false) }, 8));
-      seams.push(...stitchEdges({ off: offsets[fi]!, ...ends(f, false) }, { off: offsets[bi]!, ...ends(b, true) }, 8));
-      // 소매 달기: 진동 가장자리(겨드랑이 1cm 아래부터)를 소매 윗단에 꿰맴 (왼쪽: 앞판 0열·뒤판 마지막 열, 오른쪽: 반대).
+      // 어깨선: 앞판·뒤판 맨 윗단은 어깨 위에서 같은 선에 놓여서(drape의 overShoulders) 겹치는 곳끼리 꿰맴.
+      // 목둘레(앞목·뒷목)는 서로 떨어져 있어 꿰매지 않음 → 목 구멍
+      seams.push(...stitchEdges({ off: offsets[fi]!, ...ringEdge(f, topRing(f)) }, { off: offsets[bi]!, ...ringEdge(b, topRing(b)) }, 1.6));
+      // 소매 달기: 진동 가장자리(겨드랑이 → 어깨 끝)를 소매 윗단 고리의 앞쪽 반(뒤판은 뒤쪽 반)에 차례대로 꿰맴
+      // (왼쪽: 앞판 0열·뒤판 마지막 열, 오른쪽: 반대). 출발 모양에서 진동 가장자리가 고리를 따라 놓여 있음(drape).
       // 팔이 몸 옆에 내려와 겨드랑이 아래 옆선과 겹치는데, 소매가 진동을 잡지 않으면 팔 관에 밀린 옆선을 따라 옷이 타고 올라갔음
-      const armhole = (e: { pts: Vec3[]; idx: number[] }) => {
-        const keep = e.pts.map((p, i) => i).filter((i) => e.pts[i]![1] >= D.layout.topY - 1);
-        return { pts: keep.map((i) => e.pts[i]!), idx: keep.map((i) => e.idx[i]!) };
+      // 진동 가장자리: 옆선의 맨 위 입자(겨드랑이)부터 어깨 끝까지
+      const armhole = (p: ClothPanel, col: number) => {
+        const e = colEdge(p, col);
+        const up = topRing(p) === p.rings - 1;
+        const order = e.pts.map((_, i) => (up ? i : e.pts.length - 1 - i));
+        let from = 0;
+        order.forEach((i, s) => {
+          if (e.pts[i]![1] <= D.layout.topY + 0.01) from = s;
+        });
+        return order.slice(from).map((i) => e.idx[i]!);
       };
       for (const [role, fc, bc] of [
         ['sleeveL', 0, b.cols - 1],
@@ -396,9 +411,43 @@ export function planCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): ClothP
         const si = owners.findIndex((o) => o !== 'impliedYoke' && roles.get(o) === role);
         if (si < 0) continue;
         const sp = panels[si]!;
-        const ring = { off: offsets[si]!, ...ringEdge(sp, topRing(sp)) };
-        seams.push(...stitchEdges({ off: offsets[fi]!, ...armhole(colEdge(f, fc)) }, ring, 6));
-        seams.push(...stitchEdges({ off: offsets[bi]!, ...armhole(colEdge(b, bc)) }, ring, 6));
+        const ring = ringEdge(sp, topRing(sp));
+        if (!D.layout.drop) {
+          // 진동 줄임이 있는 옷(셋인 소매): 진동 가장자리가 소매 고리와 떨어져 있어 가까운 곳끼리만 꿰맴
+          const near = (p: ClothPanel, col: number) => {
+            const e = colEdge(p, col);
+            const keep = e.pts.map((_, i) => i).filter((i) => e.pts[i]![1] >= D.layout.topY - 1);
+            return { pts: keep.map((i) => e.pts[i]!), idx: keep.map((i) => e.idx[i]!) };
+          };
+          seams.push(...stitchEdges({ off: offsets[fi]!, ...near(f, fc) }, { off: offsets[si]!, ...ring }, 6));
+          seams.push(...stitchEdges({ off: offsets[bi]!, ...near(b, bc) }, { off: offsets[si]!, ...ring }, 6));
+          continue;
+        }
+        const C = ring.pts.length;
+        let jb = 0;
+        ring.pts.forEach((q, j) => {
+          if (q[1] < ring.pts[jb]![1]) jb = j;
+        });
+        const at = (j: number) => ((j % C) + C) % C;
+        const fwd = ring.pts[at(jb + (C >> 2))]![2] >= ring.pts[at(jb - (C >> 2))]![2] ? 1 : -1;
+        const half = C >> 1;
+        for (const [pi, col, dir] of [
+          [fi, fc, fwd],
+          [bi, bc, -fwd],
+        ] as const) {
+          const edge = armhole(panels[pi]!, col);
+          const n = edge.length;
+          if (n < 2) continue;
+          const seen = new Set<string>();
+          const sew = (i: number, q: number) => {
+            const key = `${i}:${q}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+            seams.push([offsets[pi]! + edge[i]!, offsets[si]! + ring.idx[at(jb + dir * q)]!]);
+          };
+          for (let i = 0; i < n; i++) sew(i, Math.round((i / (n - 1)) * half));
+          for (let q = 0; q <= half; q++) sew(Math.round((q / half) * (n - 1)), q);
+        }
       }
     }
   }
@@ -507,6 +556,32 @@ export function withOcclusion(sheet: Sheet, occ: Occupancy): Sheet {
 }
 
 /** 시뮬레이션 결과를 입힌 모양에 반영 (조각 면을 늘어뜨린 면으로 바꿈) */
+/**
+ * 목 파임 구멍 자리(넓이 없이 목선에 모아 둔 입자)를 시뮬레이션 뒤에 다시 한 점으로 모음: 열마다 맨 위 천 입자
+ * 자리로 (작은 흔들림이 구겨진 띠처럼 보이지 않게)
+ */
+function collapseHole(panel: ClothPanel, pos: Float32Array): Float32Array {
+  const H = panel.hole;
+  if (!H) return pos;
+  const C = panel.cols;
+  const K = panel.rings;
+  const up = topRing(panel) === K - 1;
+  const out = pos.slice();
+  for (let j = 0; j < C; j++) {
+    let last = -1;
+    for (let s = 0; s < K; s++) {
+      const i = up ? s : K - 1 - s;
+      if (!H[i * C + j]) {
+        last = i;
+        continue;
+      }
+      if (last < 0) last = i;
+      out.copyWithin((i * C + j) * 3, (last * C + j) * 3, (last * C + j) * 3 + 3);
+    }
+  }
+  return out;
+}
+
 export function applyCloth(pieces: ArtPiece[], kind: BodyKind, plan: ClothPlan, out: ClothOutput): Draped {
   const D = drapeFor(pieces, kind);
   const byId = new Map(pieces.map((p) => [p.piece.id, p]));
@@ -519,7 +594,7 @@ export function applyCloth(pieces: ArtPiece[], kind: BodyKind, plan: ClothPlan, 
     const piece = byId.get(o.piece.id);
     const old = piece ? D.sheets.get(piece) : undefined;
     if (!piece || !old) return;
-    D.sheets.set(piece, gridSheet(panel, out.pos[i]!, out.ao[i]!, plan.rows[i]!, old.segs));
+    D.sheets.set(piece, gridSheet(panel, collapseHole(panel, out.pos[i]!), out.ao[i]!, plan.rows[i]!, old.segs));
   });
   D.occ = out.occ;
   return D;
@@ -568,7 +643,7 @@ export function clothDraped(pieces: ArtPiece[], kind: BodyKind = 'female'): Drap
 }
 
 /** 계산 방식이 바뀌면 올려서 예전에 저장한 모양을 쓰지 않게 */
-const CLOTH_VERSION = 15;
+const CLOTH_VERSION = 21;
 
 /** 늘어뜨린 모양을 계산해 둠 (이미 했거나 하는 중이면 그대로). 한 번 계산한 모양은 기기에 저장 */
 export function ensureCloth(pieces: ArtPiece[], kind: BodyKind = 'female'): Promise<boolean> {
